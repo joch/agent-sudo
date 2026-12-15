@@ -15,6 +15,43 @@ can reach chat history and notification previews. Enabling windows also
 enables local storage of subsequent command arguments. Review [the privacy
 and retention rules](SECURITY.md) before installation.
 
+This is an experimental tool for a dedicated SSH account. Human admins
+keep their existing login and sudo flow. Any SSH client can use the
+restricted account named `codex-agent`. No global sudo plugin is installed.
+
+> **A single approval can grant lasting root access.** Inspect arguments,
+> programs and inputs before you approve. A maintenance window allows
+> arbitrary further commands on that channel. Read [Security](SECURITY.md)
+> before installing.
+
+## Architecture
+
+![An agent sends sudo id over SSH. A root dispatcher waits while an unprivileged reviewer requests a human decision through Eldstad. The host records the outcome and returns it over SSH.](docs/architecture.svg)
+
+Follow a single `sudo id` request from the SSH client to the host and back.
+
+1. **OpenSSH restricts the session.** The dedicated key logs in as
+   `codex-agent`. A [forced command](hosts/force) passes the request as data
+   to the only program this account may start through sudo, the
+   [dispatcher](hosts/dispatch.py). The SSH channel stays open.
+2. **The host asks for a decision.** The dispatcher checks the host and
+   caller, resolves `id` and binds its arguments and reason to a fresh
+   invocation. A separate process drops privileges to `agent-review` and
+   uses the [Eldstad client](decisions.py) to post and poll over outbound
+   HTTPS. The host needs no inbound approval endpoint.
+3. **The dispatcher enforces the decision.** The reviewer checks the
+   approver, request, message and expiry. It returns the grant through a
+   private socket. The dispatcher checks the invocation digest, deadline,
+   host policy and executable identity before running `id` as root. Denial,
+   timeout, a mismatched reply or an unavailable service blocks execution.
+4. **The original client gets the result.** Output and exit status travel
+   back over SSH. The host records the decision and execution separately.
+
+An optional [maintenance window](#maintenance) applies only to the
+original maintenance channel. The reviewer checks Eldstad before each
+later command. **End window** blocks further use at the next check.
+It cannot stop a command already authorized.
+
 ## What ran?
 
 An approval and a successful command are different events. Use the session
@@ -33,17 +70,7 @@ of each individually presented request. Later commands under a window have
 no individual message. Their argument vectors are in the protected host
 ledger at `/var/log/agent-sudo/operations.jsonl`. A submitted request or a
 launch attempt alone cannot establish that the command ran. See
-[how to interpret incomplete records](SECURITY.md). The server polls Eldstad
-over outbound HTTPS.
-
-This is an experimental tool for a dedicated SSH account. Human admins
-keep their existing login and sudo flow. Any SSH client can use the
-restricted account named `codex-agent`. No global sudo plugin is installed.
-
-> **A single approval can grant lasting root access.** Inspect arguments,
-> programs and inputs before you approve. A maintenance window allows
-> arbitrary further commands on that channel. Read [Security](SECURITY.md)
-> before installing.
+[how to interpret incomplete records](SECURITY.md).
 
 ## Try it without credentials
 

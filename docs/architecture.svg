@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="754" viewBox="0 0 720 754" role="img" aria-labelledby="title desc">
+  <title id="title">How agent-sudo handles one SSH request</title>
+  <desc id="desc">The agent connects with a dedicated SSH key. A forced command starts the root dispatcher. An unprivileged reviewer posts to Eldstad and polls for the human decision over outbound HTTPS. The dispatcher checks the approval before running the command, recording the outcome locally and returning output over SSH.</desc>
+  <rect width="720" height="754" rx="20" fill="#f5f7fb"/>
+  <rect x="20" y="146" width="680" height="422" rx="20" fill="#e6edf7" stroke="#bccbe0"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#142d49" font-size="19">
+    <!-- The original SSH channel carries both the command and its output. -->
+    <rect x="44" y="24" width="632" height="76" rx="12" fill="#142d49"/>
+    <text x="66" y="57" font-size="24" font-weight="bold" fill="#fff">Agent</text>
+    <text x="66" y="82" fill="#cedef6">Dedicated SSH key</text>
+    <text x="650" y="69" text-anchor="end" font-family="monospace" font-size="22" fill="#fff">$ sudo id</text>
+    <path d="M92 100V198 M83 189L92 198L101 189" stroke="#205ec4" stroke-width="3" fill="none"/>
+    <path d="M648 301H674V120H630V102 M621 111L630 102L639 111" stroke="#087569" stroke-width="3" fill="none"/>
+    <text x="108" y="130" fill="#2056a9">SSH request</text>
+    <text x="610" y="130" text-anchor="end" fill="#08665d">Output + exit status</text>
+    <text x="120" y="178" font-weight="bold" font-size="16" letter-spacing="2">TARGET HOST</text>
+    <rect x="44" y="200" width="604" height="64" rx="11" fill="#fff"/>
+    <text x="62" y="239" font-size="21" font-weight="bold">OpenSSH</text>
+    <text x="184" y="239">codex-agent · forced command only</text>
+    <path d="M92 264V310 M83 301L92 310L101 301" stroke="#205ec4" stroke-width="3" fill="none"/>
+    <text x="109" y="293" fill="#2056a9">sudo starts the dispatcher</text>
+    <rect x="44" y="312" width="604" height="91" rx="11" fill="#173f7b"/>
+    <path d="M628 312V301H648" stroke="#087569" stroke-width="3" fill="none"/>
+    <text x="63" y="348" font-size="23" font-weight="bold" fill="#fff">Root dispatcher</text>
+    <text x="63" y="379" fill="#fff">Checks the grant, then runs the exact command.</text>
+    <path d="M172 403V452 M163 443L172 452L181 443" stroke="#607493" stroke-width="3" fill="none"/>
+    <path d="M428 403V452 M419 443L428 452L437 443" stroke="#205ec4" stroke-width="3" fill="none"/>
+    <path d="M604 454V405 M595 414L604 405L613 414" stroke="#087569" stroke-width="3" fill="none"/>
+    <text x="516" y="435" text-anchor="middle" font-size="17">Private socket</text>
+    <rect x="44" y="454" width="266" height="90" rx="11" fill="#fff"/>
+    <text x="62" y="490" font-weight="bold" font-size="22">Local audit</text>
+    <text x="62" y="520">Journal + host ledger</text>
+    <path d="M376 499H312 M321 490L312 499L321 508" stroke="#607493" stroke-width="3" fill="none"/>
+    <rect x="376" y="454" width="272" height="90" rx="11" fill="#fff"/>
+    <text x="395" y="490" font-weight="bold" font-size="22">Reviewer</text>
+    <text x="395" y="520">agent-review · no root</text>
+    <!-- Both posting and polling are initiated by the reviewer. -->
+    <path d="M512 544V630 M503 621L512 630L521 621" stroke="#205ec4" stroke-width="3" fill="none"/>
+    <text x="491" y="604" text-anchor="end" fill="#2056a9">Outbound HTTPS · post and poll</text>
+    <rect x="44" y="632" width="632" height="98" rx="12" fill="#d3f2eb" stroke="#94d3c7"/>
+    <text x="63" y="670" fill="#075a50" font-size="23" font-weight="bold">Eldstad · private channel</text>
+    <text x="63" y="703" fill="#074e48">The designated approver can approve once or deny.</text>
+  </g>
+</svg>
