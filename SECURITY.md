@@ -7,13 +7,24 @@ actual source network. The installer compares human SSH settings and checks agen
 on the setup route and loopback. It also performs limited sudo probes. It cannot certify every local or directory-based policy.
 
 The root-owned forced command invokes one no-argument sudo dispatcher.
-A separate reviewer drops privileges before calling Eldstad. Each SSH
+A separate reviewer drops privileges before contacting the provider. Each SSH
 channel has a private process pair. The reviewer binds a fresh request,
 message, actor and expiry to the operation, then returns its digest with
 a short deadline. The dispatcher checks the digest and executable identity
 before running the argument vector. Service failure blocks new decisions
-and window reuse. The host, TLS trust store, Eldstad service, approver
-account and devices are all trusted.
+and window reuse. Trust extends to the host, TLS trust store, chosen provider,
+approver account and devices. For Discord this includes the relay,
+reverse proxy, application keys and private channel administrators.
+A worker that can access those credentials or the approver’s session
+can defeat approval separation. Keep human and agent identities separate.
+
+Each installation accepts exactly one provider. The Discord relay checks
+signed interactions against the pinned application, guild, channel,
+approver, original bot message, displayed text and button choices.
+It holds short-lived decisions in memory. A restart invalidates pending
+requests and window controls. An undelivered stop click cannot revoke
+access. Check for confirmation and use independent recovery access if
+needed. See [Discord operations](docs/discord.md#operation-and-recovery).
 
 Approve only operations you understand. The request reason is untrusted.
 Arguments do not describe the contents of files, subprocesses or interpreter
@@ -21,25 +32,26 @@ input. An approved command can change the machine permanently, including
 the approval mechanism. A window covers every further command in the same
 channel until it ends. Revocation cannot recall a command already authorized.
 
-Command text appears in Eldstad history, notification previews and possibly
+Command text appears in channel history, notification previews and possibly
 SSH logs. Pattern checks cannot reliably detect sensitive data. Use
-host-managed credentials. Protect and rotate the webhook like a password.
+host-managed credentials. Protect and rotate the provider secret like a password.
 Keep credentials, logs, private keys and real deployment settings out of Git.
 
 ## Privacy and rotation
 
 Treat the private channel and all its viewers as recipients of individually
-reviewed arguments and reasons. Use a dedicated webhook per host, minimize
+reviewed arguments and reasons. Use a dedicated provider credential per host, minimize
 channel membership, hide notification previews, and set retention for chat
 and backups. Screening runs on submitted text, parsed fields and the resolved
 path. It may decline benign commands and cannot reliably recognize secrets.
 Never retry by disguising sensitive values. Use credentials managed on the
 host. Treat the command output returned to the worker as sensitive too.
 
-For suspected disclosure, stop the worker and revoke the webhook in Eldstad.
+For suspected disclosure, stop the worker and revoke the webhook in Eldstad
+or stop the Discord relay and rotate both its secret and bot token.
 From independent recovery access, end active connections, investigate any
 executed work, and rotate exposed credentials. Reprovision with a fresh
-webhook through the hidden installer prompt after removal. Rotate the key
+provider credential through the hidden installer prompt after removal. Rotate the key
 if necessary. Verify both denial and approval before resuming automation.
 
 ## Reading the audit trail
