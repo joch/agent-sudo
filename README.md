@@ -33,6 +33,11 @@ dedicated account. Existing hosts keep their installed name and provider.
 | Eldstad | `--eldstad chat.example.org` | Eldstad stores the decision and serves it to the host. |
 | Discord | `--discord-relay approvals.example.org` | A [separate relay](docs/discord.md) verifies signed button clicks and holds decisions in memory. |
 
+**Testing status.** Eldstad approvals have been exercised on live hosts.
+Discord support is experimental. The Ubuntu and Debian labs use real SSH
+and sudo with a simulated Discord API and signed button clicks. We have
+yet to verify the relay with a live Discord application.
+
 Select one provider per installation. Both use the same host policy,
 deadlines, audit records and SSH channel. Discord requires an application
 with a public HTTPS interaction endpoint on the relay. The target host
