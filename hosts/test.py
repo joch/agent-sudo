@@ -1,0 +1,214 @@
+"""Disposable SSH, sudo and TLS contract test."""
+import json
+import os
+import sys
+import pty
+import signal
+from pathlib import Path
+import secrets
+import ssl
+import subprocess as sp
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from uuid import uuid4
+
+sys.path.insert(0, "/fixture")
+from decisions import iso
+import socket
+host = socket.gethostname()
+
+if not __debug__ or not Path("/.dockerenv").exists() or Path.cwd() != Path("/fixture"):
+    raise SystemExit(1)
+run = sp.run
+run("""set -eu
+mkdir -p /run/sshd
+printf '#!/bin/sh\\n[ "$*" = "reload ssh" ]\\n' > /usr/bin/systemctl
+chmod +x /usr/bin/systemctl
+ssh-keygen -A
+echo "127.0.0.1 $(hostname)" >> /etc/hosts
+ssh-keygen -q -t ed25519 -N '' -f agent
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out /usr/local/share/ca-certificates/phone.crt
+update-ca-certificates >/dev/null
+""", shell=True, check=True)
+secret = secrets.token_urlsafe(32)
+hook = str(uuid4())
+actor = str(uuid4())
+approver = str(uuid4())
+url = f"https://localhost:9443/api/hooks/incoming/{hook}/{secret}"
+sys.path.insert(0, "/fixture/hosts")
+from bootstrap import bundle
+
+
+def install(value):
+    cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver)
+    pid, fd = pty.fork()
+    if not pid:
+        os.execv("/usr/bin/python3", ["python3", "-I", "-c", cmd])
+    signal.alarm(20)
+    output = b""
+    sent = False
+    try:
+        while True:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output += chunk
+            if not sent and b"(hidden): " in output:
+                os.write(fd, (value+"\n").encode())
+                sent = True
+    finally:
+        os.close(fd)
+    result = os.waitpid(pid, 0)[1]
+    signal.alarm(0)
+    assert secret.encode() not in output
+    if not sent or (value == url and result):
+        print(output[-900:])
+    assert sent
+    return result
+
+
+
+config = Path("/etc/ssh/sshd_config")
+before = config.read_bytes()
+base = Path("/usr/local/lib/phone-sudo")
+state = Path("/var/lib/phone-sudo")
+assert install(url.replace("localhost:", "other.invalid:")) != 0
+assert not base.exists() and not state.exists() and config.read_bytes() == before
+assert install(url) == 0
+assert run(["runuser", "-u", "codex-agent", "--", "test", "-r", str(state/"webhook")]).returncode == 1
+assert run(["sudo", "-l", "-U", "codex-agent", "/usr/bin/id"]).returncode != 0
+run(["/usr/sbin/sshd", "-o", "ListenAddress=127.0.0.1"], check=True)
+source = base/"dispatch.py"
+source.write_text(source.read_text()
+                  .replace("TTL = 120", "TTL = 3").replace(' < 3:', ' < 0:')
+                  .replace('"quarter": 900', '"quarter": 3'))
+
+
+seen = []
+records = {}
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        assert self.headers["Authorization"] == "Bearer " + secret
+        prefix = f"/api/integrations/{hook}/decisions"
+        if self.command == "POST":
+            assert self.path == prefix
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            key = body["requestId"]
+            assert key not in records and host in body["text"]
+            assert secret not in str(body) and body["actorId"] == approver
+            if body["heading"] == "Sudo request":
+                assert len(body["choices"]) == (4 if "Timed access" in body["text"] else 2)
+            seen.append(key)
+            records[key] = dict(requestId=key, messageId=str(uuid4()), state="pending",
+                                actorId=None, choiceId=None, decidedAt=None, expiresAt=body["expiresAt"])
+            self.server.actor = body["actorId"]
+        else:
+            key = self.path.removeprefix(prefix+"/")
+        result = records[key]
+        if self.command == "GET" and choice != "timeout":
+            result.update(state="resolved", actorId=self.server.actor, choiceId=choice, decidedAt=iso(time.time()))
+            if choice == "wrong":
+                result.update(actorId=actor, choiceId="approve")
+            if choice == "replay":
+                result = records[seen[0]]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(result).encode())
+
+    do_GET = do_DELETE = do_POST
+
+
+server = HTTPServer(("127.0.0.1", 9443), Fixture)
+tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+tls.load_cert_chain("/usr/local/share/ca-certificates/phone.crt", "key.pem")
+server.socket = tls.wrap_socket(server.socket, server_side=True)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+target = "codex-agent@127.0.0.1"
+ssh = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oBatchMode=yes", "-oIdentitiesOnly=yes"]
+for method in ("password", "keyboard-interactive", "none"):
+    attempt = run(ssh + ["-v", "-oPreferredAuthentications="+method, target, "sudo id"],
+                  capture_output=True, timeout=6)
+    advertised = [line.split(b"continue: ")[1] for line in attempt.stderr.splitlines()
+                  if b"Authentications that can continue: " in line]
+    assert attempt.returncode == 255 and advertised and set(advertised) == {b"publickey"}, advertised
+run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "wrong"], check=True)
+assert run(ssh+["-i", "wrong", target, "sudo id"]).returncode == 255
+ssh += ["-i", "agent", target]
+print("PASS key-only negotiation and wrong-key refusal")
+
+
+def check(command, approved=False):
+    result = run(ssh+[command], capture_output=True, timeout=15)
+    print(choice, result.returncode, result.stdout[:60], result.stderr[:120])
+    assert (result.returncode == 0) == approved
+    assert (b"uid=0(root)" in result.stdout) == approved
+
+
+choice = "approve"
+for invalid in ("id", "sudo -i", "sudo id\nsudo id", "sudo printf --token=hidden"):
+    check(invalid)
+Path("/tmp/alias").symlink_to("/usr/bin/id")
+check("sudo /tmp/alias")
+check("sudo id " + "x "*650)
+(base/"host").write_text("wrong.invalid")
+check("sudo id")
+(base/"host").write_text(host)
+assert not seen
+for choice in ["approve", "deny", "wrong", "replay", "timeout"]:
+    check("sudo --reason 'Check identity' id", choice == "approve")
+assert len(seen) == 5
+
+
+def start_window():
+    shell = sp.Popen(ssh+["maintenance"], stdin=sp.PIPE, stdout=sp.PIPE)
+    shell.stdin.write(b"sudo id\n")
+    shell.stdin.flush()
+    import select
+    assert select.select([shell.stdout], [], [], 10)[0]
+    assert b"uid=0" in shell.stdout.readline()
+    return shell
+
+
+choice = "quarter"
+shell = start_window()
+choice = "timeout"  # stop control stays pending
+shell.stdin.write(b"sudo whoami\n")
+shell.stdin.flush()
+assert shell.stdout.readline() == b"root\n"
+choice = "deny"
+check("sudo id")
+choice = "stop"
+out, _ = shell.communicate(b"sudo id\n", timeout=10)
+assert shell.returncode != 0 and not out
+choice = "quarter"
+shell = start_window()
+time.sleep(3.2)
+out, _ = shell.communicate(b"sudo id\n", timeout=10)
+assert shell.returncode != 0 and not out
+choice = "hour"
+shell = start_window()
+server.shutdown()
+server.server_close()
+out, _ = shell.communicate(b"sudo id\n", timeout=10)
+assert shell.returncode != 0 and not out
+check("sudo id")
+log = (state/"audit.jsonl").read_text()
+assert secret not in log and "Check identity" not in log
+assert all(f'"event": "{e}"' in log for e in ["bound","deny","approve","expired","window-use","stop"])
+run(["sh", str(base/"remove.sh")], check=True)
+assert not base.exists() and not state.exists() and config.read_bytes() == before
+assert not Path("/etc/sudoers.d/phone-sudo").exists()
+assert run(["getent", "passwd", "codex-agent"]).returncode != 0
+assert any(p.read_text() == log for p in Path("/var/lib").glob("phone-sudo-audit.*/data/audit.jsonl"))
+print("PASS", host)

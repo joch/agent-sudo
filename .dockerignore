@@ -1,0 +1,7 @@
+**
+!decisions.py
+!hosts/
+hosts/*
+!hosts/*.py
+!hosts/*.sh
+!hosts/force

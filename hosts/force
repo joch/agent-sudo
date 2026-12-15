@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+"""Restricted SSH entry point. Never evaluate SSH_ORIGINAL_COMMAND as a shell."""
+import os
+import subprocess
+import sys
+
+line = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+argv = ["/usr/bin/sudo", "-n", "--", "/usr/local/lib/phone-sudo/dispatch.py"]
+env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+if line == "maintenance":
+    os.execve(argv[0], argv, env)
+if not line.startswith("sudo ") or not line.isascii() or not line.isprintable():
+    sys.exit(126)
+sys.exit(subprocess.run(argv, env=env, input=("single\n"+line+"\n").encode()).returncode)

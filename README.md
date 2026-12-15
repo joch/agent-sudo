@@ -1,0 +1,113 @@
+# phone-sudo
+
+Approve a command from your phone while the original SSH connection waits.
+The server sends the resolved executable, arguments, reason, host and target
+user to a private [Eldstad](https://eldstad.cloud/) channel. Tap **Approve
+once** to run it or **Deny** to refuse. An unanswered request expires after
+two minutes. The host needs outbound HTTPS only for decisions.
+
+This is an experimental tool for a dedicated SSH account. Human admins
+keep their existing login and sudo flow. No global sudo plugin is installed.
+
+> **A single approval can grant lasting root access.** Inspect arguments,
+> programs and inputs before you approve. A maintenance window allows
+> arbitrary further commands on that channel. Read [Security](SECURITY.md)
+> before installing.
+
+## Try it without credentials
+
+From the repository root with Docker running, run either supported lab.
+The build fetches packages. The test container has no external network,
+published ports or host mounts. It creates a private TLS fixture, uses real
+OpenSSH and sudo, substitutes the SSH service reload and shortens deadlines.
+Never run the container's test.py on a real host.
+
+```sh
+python3 -m unittest -v test_settings
+sh hosts/test.sh ubuntu:24.04
+sh hosts/test.sh debian:13-slim
+```
+
+Look for `PASS lab-node`. Tests exercise installation and rollback,
+wrong keys, host and actor mismatches, replay, denial, timeout, window
+reuse, revocation, expiry, audit retention and service failure.
+
+## Set up one host
+
+1. Start on a disposable Debian 13 or Ubuntu 24.04 host. Use a standard
+   systemd setup with the ssh service, OpenSSH, sudo, Python 3.11+, procps,
+   CA certificates and a synchronized clock. Check the trusted SSH host key,
+   verify human sudo, keep an independent admin session and console recovery
+   available. Check for custom SSH Match blocks and broad sudo rules.
+2. Use an Eldstad deployment with incoming integrations and message
+   decisions enabled (v0.1.84 contract). Create a private channel, limit
+   membership, enable all-message notifications and create one incoming
+   webhook per host. Obtain the intended approver's immutable Eldstad user
+   UUID from the workspace administrator. Verify the account independently.
+3. On the admin workstation use Python 3.11+ and OpenSSH. Make a separate
+   Ed25519 key per host and protect the private key. Replace the sample
+   values below. The first argument must match the server's literal
+   `hostname` output. Use a lowercase DNS name beginning with a letter.
+   The Eldstad value is the exact HTTPS host with optional port.
+
+```sh
+ssh-keygen -t ed25519 -f ~/.ssh/phone-node1
+python3 hosts/bootstrap.py node1 --address node1.example.org \
+  --admin operator --public-key ~/.ssh/phone-node1.pub \
+  --eldstad chat.example.org --actor "$ELDSTAD_USER_ID"
+```
+
+Enter the admin sudo password and paste the webhook URL only at the
+appropriate hidden prompts. The installer creates locked codex-agent and
+phone-review accounts, validates SSH and sudo settings, reloads SSH and
+activates the restricted public key last. It refuses an existing installation.
+The webhook credential stays on the server outside the checkout.
+
+## Verify the first request
+
+Check a fresh human login and sudo before closing the recovery session.
+Load the dedicated key into your agent if passphrase protected.
+
+```sh
+ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o ControlPath=none -i ~/.ssh/phone-node1 codex-agent@node1.example.org \
+  "sudo --reason 'Check effective identity' id"
+```
+
+Deny the first request. Expect status 126 with no identity output. Wait
+at least three seconds between prompts, retry and approve once. Expect
+`uid=0(root)`. Check the audit from the independent administrator account
+with `sudo journalctl -t phone-sudo -n 40 -o cat --no-pager`. Verify
+that a raw `id` without sudo is rejected and a different SSH key fails.
+
+The forced command parses a single printable ASCII line into arguments.
+Use absolute paths or commands in the fixed system PATH. No shell expansion,
+pipes, interactive input, PTY, environment overrides or sudo flags are
+supported beyond the optional phone-sudo `--reason` argument. Commands
+run as root from / with empty stdin. Keep secrets out of the entire line.
+
+## Maintenance
+
+```sh
+printf '%s\n' "sudo --reason 'Check identities' id" 'sudo whoami' |
+  ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o ControlPath=none -i ~/.ssh/phone-node1 codex-agent@node1.example.org maintenance
+```
+
+Choose **Allow 15 min** or **Allow 1 hour** only when you trust the entire
+batch. Only the first command is displayed in advance. The host checks
+Eldstad before each further command. **End window** blocks subsequent use
+at the next check. A running command can continue. Closing the channel
+ends the grant. A nonzero command exit ends the batch. If you choose
+**Approve once**, the next line needs a fresh approval and is subject to
+the three-second prompt limit.
+
+## Remove
+
+From the independent admin session run
+`sudo /usr/local/lib/phone-sudo/remove.sh`. This disables the key and grant
+first. Close active channels and retry if needed. If SSH configuration has
+drifted, preserve unrelated edits, remove only the marked phone-sudo block,
+validate with `sshd -t`, reload SSH and retry. Verify admin login, agent
+refusal and `visudo -c`. Retain the protected audit archive under
+`/var/lib/phone-sudo-audit.*` and retire the webhook and key.
