@@ -1,44 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="754" viewBox="0 0 720 754" role="img" aria-labelledby="title desc">
-  <title id="title">How agent-sudo handles one SSH request</title>
-  <desc id="desc">The agent connects with a dedicated SSH key. A forced command starts the root dispatcher. An unprivileged reviewer posts to Eldstad and polls for the human decision over outbound HTTPS. The dispatcher checks the approval before running the command, recording the outcome locally and returning output over SSH.</desc>
-  <rect width="720" height="754" rx="20" fill="#f5f7fb"/>
-  <rect x="20" y="146" width="680" height="422" rx="20" fill="#e6edf7" stroke="#bccbe0"/>
-  <g font-family="Arial, Helvetica, sans-serif" fill="#142d49" font-size="19">
-    <!-- The original SSH channel carries both the command and its output. -->
-    <rect x="44" y="24" width="632" height="76" rx="12" fill="#142d49"/>
-    <text x="66" y="57" font-size="24" font-weight="bold" fill="#fff">Agent</text>
-    <text x="66" y="82" fill="#cedef6">Dedicated SSH key</text>
-    <text x="650" y="69" text-anchor="end" font-family="monospace" font-size="22" fill="#fff">$ sudo id</text>
-    <path d="M92 100V198 M83 189L92 198L101 189" stroke="#205ec4" stroke-width="3" fill="none"/>
-    <path d="M648 301H674V120H630V102 M621 111L630 102L639 111" stroke="#087569" stroke-width="3" fill="none"/>
-    <text x="108" y="130" fill="#2056a9">SSH request</text>
-    <text x="610" y="130" text-anchor="end" fill="#08665d">Output + exit status</text>
-    <text x="120" y="178" font-weight="bold" font-size="16" letter-spacing="2">TARGET HOST</text>
-    <rect x="44" y="200" width="604" height="64" rx="11" fill="#fff"/>
-    <text x="62" y="239" font-size="21" font-weight="bold">OpenSSH</text>
-    <text x="184" y="239">codex-agent · forced command only</text>
-    <path d="M92 264V310 M83 301L92 310L101 301" stroke="#205ec4" stroke-width="3" fill="none"/>
-    <text x="109" y="293" fill="#2056a9">sudo starts the dispatcher</text>
-    <rect x="44" y="312" width="604" height="91" rx="11" fill="#173f7b"/>
-    <path d="M628 312V301H648" stroke="#087569" stroke-width="3" fill="none"/>
-    <text x="63" y="348" font-size="23" font-weight="bold" fill="#fff">Root dispatcher</text>
-    <text x="63" y="379" fill="#fff">Checks the grant, then runs the exact command.</text>
-    <path d="M172 403V452 M163 443L172 452L181 443" stroke="#607493" stroke-width="3" fill="none"/>
-    <path d="M428 403V452 M419 443L428 452L437 443" stroke="#205ec4" stroke-width="3" fill="none"/>
-    <path d="M604 454V405 M595 414L604 405L613 414" stroke="#087569" stroke-width="3" fill="none"/>
-    <text x="516" y="435" text-anchor="middle" font-size="17">Private socket</text>
-    <rect x="44" y="454" width="266" height="90" rx="11" fill="#fff"/>
-    <text x="62" y="490" font-weight="bold" font-size="22">Local audit</text>
-    <text x="62" y="520">Journal + host ledger</text>
-    <path d="M376 499H312 M321 490L312 499L321 508" stroke="#607493" stroke-width="3" fill="none"/>
-    <rect x="376" y="454" width="272" height="90" rx="11" fill="#fff"/>
-    <text x="395" y="490" font-weight="bold" font-size="22">Reviewer</text>
-    <text x="395" y="520">agent-review · no root</text>
-    <!-- Both posting and polling are initiated by the reviewer. -->
-    <path d="M512 544V630 M503 621L512 630L521 621" stroke="#205ec4" stroke-width="3" fill="none"/>
-    <text x="491" y="604" text-anchor="end" fill="#2056a9">Outbound HTTPS · post and poll</text>
-    <rect x="44" y="632" width="632" height="98" rx="12" fill="#d3f2eb" stroke="#94d3c7"/>
-    <text x="63" y="670" fill="#075a50" font-size="23" font-weight="bold">Eldstad · private channel</text>
-    <text x="63" y="703" fill="#074e48">The designated approver can approve once or deny.</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1140" viewBox="0 0 800 1140" role="img" aria-labelledby="title desc">
+  <title id="title">How one sudo id request gets approved</title>
+  <desc id="desc">OpenSSH forces the agent through a root dispatcher and an unprivileged reviewer. The reviewer posts to Eldstad and polls until the designated human approves. The host checks and uses the approval once. Eldstad retains the decision.</desc>
+  <rect x="0" y="0" width="800" height="1140" rx="18" fill="#f6f8fc"/>
+  <text x="28" y="44" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" fill="#142c47">One command, one approval</text>
+  <text x="28" y="75" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="400" fill="#486079">The SSH channel stays open while the host waits for your decision.</text>
+  <rect x="9" y="100" width="164" height="68" rx="12" fill="#142c47"/>
+  <text x="91" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Agent</text>
+  <text x="91" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">SSH client</text>
+  <path d="M91 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
+  <rect x="208" y="100" width="164" height="68" rx="12" fill="#142c47"/>
+  <text x="290" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Target host</text>
+  <text x="290" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">OpenSSH + sudo</text>
+  <path d="M290 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
+  <rect x="428" y="100" width="164" height="68" rx="12" fill="#06695d"/>
+  <text x="510" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Eldstad</text>
+  <text x="510" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">Private channel</text>
+  <path d="M510 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
+  <rect x="627" y="100" width="164" height="68" rx="12" fill="#142c47"/>
+  <text x="709" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Approver</text>
+  <text x="709" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">Phone or desktop</text>
+  <path d="M709 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
+  <text x="190" y="205" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">SSH  ·  sudo id</text>
+  <path d="M91 215H290m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="135" y="236" width="530" height="122" rx="12" fill="#ffffff"/>
+  <text x="400" y="265" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#142c47">On the host  ·  one process pair per SSH channel</text>
+  <text x="400" y="292" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#486079">OpenSSH runs a forced command. sudo starts the dispatcher.</text>
+  <rect x="150" y="305" width="220" height="40" rx="9" fill="#e2edff"/>
+  <text x="260" y="331" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">Dispatcher  ·  root</text>
+  <text x="398" y="331" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#486079">↔</text>
+  <rect x="426" y="305" width="224" height="40" rx="9" fill="#d7f3e9"/>
+  <text x="538" y="331" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Reviewer  ·  non-root</text>
+  <text x="400" y="393" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">POST request</text>
+  <path d="M290 403H510m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="338" y="420" width="344" height="66" rx="12" fill="#ffedc5"/>
+  <text x="510" y="446" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#835108">Eldstad stores “pending”</text>
+  <text x="510" y="471" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Request ID + two-minute deadline</text>
+  <text x="609" y="522" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">Show request</text>
+  <path d="M510 532H709m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
+  <text x="400" y="568" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">GET status</text>
+  <path d="M290 578H510m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
+  <text x="400" y="611" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#835108">Pending</text>
+  <path d="M510 621H290m9 -6l-9 6l9 6" fill="none" stroke="#835108" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="18" y="554" width="198" height="62" rx="2" fill="#f6f8fc"/>
+  <text x="30" y="576" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#486079">Reviewer polls</text>
+  <text x="30" y="601" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#486079">about once a second</text>
+  <text x="609" y="656" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Tap Approve once</text>
+  <path d="M709 666H510m9 -6l-9 6l9 6" fill="none" stroke="#06695d" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="317" y="684" width="386" height="66" rx="12" fill="#d7f3e9"/>
+  <text x="510" y="710" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#06695d">Eldstad stores “resolved”</text>
+  <text x="510" y="735" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Choice + approver ID + decision time</text>
+  <text x="400" y="787" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">Next GET</text>
+  <path d="M290 797H510m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
+  <text x="400" y="832" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Resolved · approve</text>
+  <path d="M510 842H290m9 -6l-9 6l9 6" fill="none" stroke="#06695d" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="526" y="770" width="260" height="78" rx="12" fill="#f6f8fc"/>
+  <text x="656" y="798" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Polling leaves the</text>
+  <text x="656" y="824" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">decision in Eldstad.</text>
+  <rect x="101" y="865" width="378" height="66" rx="12" fill="#e2edff"/>
+  <text x="290" y="891" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#2056b3">Host checks the approval</text>
+  <text x="290" y="916" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Runs id once as root and logs the exit.</text>
+  <text x="190" y="971" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">uid=0(root) …</text>
+  <path d="M290 981H91m9 -6l-9 6l9 6" fill="none" stroke="#06695d" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="24" y="1015" width="752" height="101" rx="12" fill="#feeaeb"/>
+  <text x="46" y="1049" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#8e3041">When the host refuses to run the command</text>
+  <text x="46" y="1078" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="400" fill="#142c47">Denial, timeout, a mismatched reply or a failed poll stops execution.</text>
+  <text x="46" y="1103" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="400" fill="#142c47">A new SSH request needs its own approval, even for the same command.</text>
 </svg>

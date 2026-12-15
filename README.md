@@ -17,7 +17,7 @@ and retention rules](SECURITY.md) before installation.
 
 This is an experimental tool for a dedicated SSH account. Human admins
 keep their existing login and sudo flow. Any SSH client can use the
-restricted account named `codex-agent`. No global sudo plugin is installed.
+restricted account named `codex-agent`.
 
 > **A single approval can grant lasting root access.** Inspect arguments,
 > programs and inputs before you approve. A maintenance window allows
@@ -26,26 +26,45 @@ restricted account named `codex-agent`. No global sudo plugin is installed.
 
 ## Architecture
 
-![An agent sends sudo id over SSH. A root dispatcher waits while an unprivileged reviewer requests a human decision through Eldstad. The host records the outcome and returns it over SSH.](docs/architecture.svg)
+**The host uses standard OpenSSH and sudo.** There is no sudo plugin,
+background agent-sudo service or inbound approval endpoint.
 
-Follow a single `sudo id` request from the SSH client to the host and back.
+![The host posts a request to Eldstad and polls while SSH waits. The approver taps Approve once. Eldstad saves the decision. The next poll returns it and the host runs id once.](docs/architecture.svg)
 
-1. **OpenSSH restricts the session.** The dedicated key logs in as
-   `codex-agent`. A [forced command](hosts/force) passes the request as data
-   to the only program this account may start through sudo, the
-   [dispatcher](hosts/dispatch.py). The SSH channel stays open.
-2. **The host asks for a decision.** The dispatcher checks the host and
-   caller, resolves `id` and binds its arguments and reason to a fresh
-   invocation. A separate process drops privileges to `agent-review` and
-   uses the [Eldstad client](decisions.py) to post and poll over outbound
-   HTTPS. The host needs no inbound approval endpoint.
-3. **The dispatcher enforces the decision.** The reviewer checks the
-   approver, request, message and expiry. It returns the grant through a
-   private socket. The dispatcher checks the invocation digest, deadline,
-   host policy and executable identity before running `id` as root. Denial,
-   timeout, a mismatched reply or an unavailable service blocks execution.
-4. **The original client gets the result.** Output and exit status travel
-   back over SSH. The host records the decision and execution separately.
+### What runs on the host?
+
+OpenSSH applies `ForceCommand` to `codex-agent`. The [entry script](hosts/force)
+passes the requested command as data over standard input. The account’s
+`sudoers` rule permits just this passwordless invocation of the dispatcher
+with no arguments:
+
+```sh
+/usr/bin/sudo -n -- /usr/local/lib/agent-sudo/dispatch.py
+```
+
+Each SSH channel gets two Python processes connected by a private Unix socket.
+
+- The **root [dispatcher](hosts/dispatch.py)** checks the caller and host,
+  resolves the executable and binds the command, arguments and reason to a
+  fresh invocation. It waits for authorization before running the command.
+- The **reviewer** drops privileges to `agent-review` before using the
+  [Eldstad client](decisions.py). It posts the request and polls over
+  outbound HTTPS. Both processes exit when the session finishes.
+
+### What happens when you tap Approve once?
+
+1. Eldstad stores a `pending` request. The reviewer polls about once a
+   second while the original SSH client waits.
+2. Eldstad authenticates the approver and saves the choice, actor ID and
+   decision time. The request becomes `resolved`. **Reading the decision
+   leaves it in Eldstad.** A repeated read returns the same choice.
+3. The reviewer checks the request, message, approver, choice and expiry.
+   The dispatcher checks the invocation digest, deadline, host policy and
+   executable identity. A one-time approval applies only to that invocation.
+4. For an approved `sudo id`, the dispatcher runs `id` as root, records the
+   outcome locally and returns output and exit status over the original
+   SSH connection. Denial, timeout, a mismatched reply or a failed poll
+   blocks execution.
 
 An optional [maintenance window](#maintenance) applies only to the
 original maintenance channel. The reviewer checks Eldstad before each
