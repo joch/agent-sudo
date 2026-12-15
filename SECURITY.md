@@ -27,7 +27,7 @@ host-managed credentials. Protect and rotate the webhook like a password.
 Keep credentials, logs, private keys and real deployment settings out of Git.
 
 The system journal records execution events and digests. The reviewer
-also writes decision metadata to /var/lib/phone-sudo/audit.jsonl. Neither
+also writes decision metadata to /var/lib/agent-sudo/audit.jsonl. Neither
 is tamper-proof against root. Configure retention and independent log
 shipping according to your requirements. In an incident use a separate
 admin connection, disable access, review running processes and investigate

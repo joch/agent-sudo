@@ -1,13 +1,33 @@
-# phone-sudo
+# agent-sudo
 
-Approve a command from your phone while the original SSH connection waits.
-The server sends the resolved executable, arguments, reason, host and target
-user to a private [Eldstad](https://eldstad.cloud/) channel. Tap **Approve
-once** to run it or **Deny** to refuse. An unanswered request expires after
-two minutes. The host needs outbound HTTPS only for decisions.
+Human approval and an audit trail for AI agents running sudo commands over SSH.
+
+When an agent requests root access, the original SSH connection waits.
+Review the host, target user, executable, arguments and reason in a private
+[Eldstad](https://eldstad.cloud/) channel on desktop or mobile. Choose
+**Approve once** or **Deny**. Unanswered requests expire after two minutes.
+For maintenance, you can grant the same SSH channel 15 minutes or one hour.
+
+## What ran?
+
+An approval and a successful command are different events. Use the session
+ID and command digest in the host journal to follow a request from decision
+through execution. For example, an approved identity check and a denied
+request leave different records.
+
+| Decision | Events in the journal | Commands run |
+| --- | --- | --- |
+| Approved once | `approve` → `start` → `exit` (code 0) → `finished` | 1 |
+| Denied | `deny` → `finished` | 0 |
+| Timed out | `expired` → `finished` | 0 |
+
+The journal records digests, not the command text. Keep the corresponding
+Eldstad message for context. Review the [audit limits](SECURITY.md) before
+relying on local records. The server polls Eldstad over outbound HTTPS.
 
 This is an experimental tool for a dedicated SSH account. Human admins
-keep their existing login and sudo flow. No global sudo plugin is installed.
+keep their existing login and sudo flow. Any SSH client can use the
+restricted account named `codex-agent`. No global sudo plugin is installed.
 
 > **A single approval can grant lasting root access.** Inspect arguments,
 > programs and inputs before you approve. A maintenance window allows
@@ -51,15 +71,15 @@ reuse, revocation, expiry, audit retention and service failure.
    The Eldstad value is the exact HTTPS host with optional port.
 
 ```sh
-ssh-keygen -t ed25519 -f ~/.ssh/phone-node1
+ssh-keygen -t ed25519 -f ~/.ssh/agent-node1
 python3 hosts/bootstrap.py node1 --address node1.example.org \
-  --admin operator --public-key ~/.ssh/phone-node1.pub \
+  --admin operator --public-key ~/.ssh/agent-node1.pub \
   --eldstad chat.example.org --actor "$ELDSTAD_USER_ID"
 ```
 
 Enter the admin sudo password and paste the webhook URL only at the
 appropriate hidden prompts. The installer creates locked codex-agent and
-phone-review accounts, validates SSH and sudo settings, reloads SSH and
+agent-review accounts, validates SSH and sudo settings, reloads SSH and
 activates the restricted public key last. It refuses an existing installation.
 The webhook credential stays on the server outside the checkout.
 
@@ -70,20 +90,20 @@ Load the dedicated key into your agent if passphrase protected.
 
 ```sh
 ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o ControlPath=none -i ~/.ssh/phone-node1 codex-agent@node1.example.org \
+  -o ControlPath=none -i ~/.ssh/agent-node1 codex-agent@node1.example.org \
   "sudo --reason 'Check effective identity' id"
 ```
 
 Deny the first request. Expect status 126 with no identity output. Wait
 at least three seconds between prompts, retry and approve once. Expect
 `uid=0(root)`. Check the audit from the independent administrator account
-with `sudo journalctl -t phone-sudo -n 40 -o cat --no-pager`. Verify
+with `sudo journalctl -t agent-sudo -n 40 -o cat --no-pager`. Verify
 that a raw `id` without sudo is rejected and a different SSH key fails.
 
 The forced command parses a single printable ASCII line into arguments.
 Use absolute paths or commands in the fixed system PATH. No shell expansion,
 pipes, interactive input, PTY, environment overrides or sudo flags are
-supported beyond the optional phone-sudo `--reason` argument. Commands
+supported beyond the optional agent-sudo `--reason` argument. Commands
 run as root from / with empty stdin. Keep secrets out of the entire line.
 
 ## Maintenance
@@ -91,7 +111,7 @@ run as root from / with empty stdin. Keep secrets out of the entire line.
 ```sh
 printf '%s\n' "sudo --reason 'Check identities' id" 'sudo whoami' |
   ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-    -o ControlPath=none -i ~/.ssh/phone-node1 codex-agent@node1.example.org maintenance
+    -o ControlPath=none -i ~/.ssh/agent-node1 codex-agent@node1.example.org maintenance
 ```
 
 Choose **Allow 15 min** or **Allow 1 hour** only when you trust the entire
@@ -105,9 +125,9 @@ the three-second prompt limit.
 ## Remove
 
 From the independent admin session run
-`sudo /usr/local/lib/phone-sudo/remove.sh`. This disables the key and grant
+`sudo /usr/local/lib/agent-sudo/remove.sh`. This disables the key and grant
 first. Close active channels and retry if needed. If SSH configuration has
-drifted, preserve unrelated edits, remove only the marked phone-sudo block,
+drifted, preserve unrelated edits, remove only the marked agent-sudo block,
 validate with `sshd -t`, reload SSH and retry. Verify admin login, agent
 refusal and `visudo -c`. Retain the protected audit archive under
-`/var/lib/phone-sudo-audit.*` and retire the webhook and key.
+`/var/lib/agent-sudo-audit.*` and retire the webhook and key.

@@ -28,7 +28,7 @@ chmod +x /usr/bin/systemctl
 ssh-keygen -A
 echo "127.0.0.1 $(hostname)" >> /etc/hosts
 ssh-keygen -q -t ed25519 -N '' -f agent
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out /usr/local/share/ca-certificates/phone.crt
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout key.pem -out /usr/local/share/ca-certificates/agent.crt
 update-ca-certificates >/dev/null
 """, shell=True, check=True)
 secret = secrets.token_urlsafe(32)
@@ -74,8 +74,8 @@ def install(value):
 
 config = Path("/etc/ssh/sshd_config")
 before = config.read_bytes()
-base = Path("/usr/local/lib/phone-sudo")
-state = Path("/var/lib/phone-sudo")
+base = Path("/usr/local/lib/agent-sudo")
+state = Path("/var/lib/agent-sudo")
 assert install(url.replace("localhost:", "other.invalid:")) != 0
 assert not base.exists() and not state.exists() and config.read_bytes() == before
 assert install(url) == 0
@@ -129,7 +129,7 @@ class Fixture(BaseHTTPRequestHandler):
 
 server = HTTPServer(("127.0.0.1", 9443), Fixture)
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-tls.load_cert_chain("/usr/local/share/ca-certificates/phone.crt", "key.pem")
+tls.load_cert_chain("/usr/local/share/ca-certificates/agent.crt", "key.pem")
 server.socket = tls.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -208,7 +208,7 @@ assert secret not in log and "Check identity" not in log
 assert all(f'"event": "{e}"' in log for e in ["bound","deny","approve","expired","window-use","stop"])
 run(["sh", str(base/"remove.sh")], check=True)
 assert not base.exists() and not state.exists() and config.read_bytes() == before
-assert not Path("/etc/sudoers.d/phone-sudo").exists()
+assert not Path("/etc/sudoers.d/agent-sudo").exists()
 assert run(["getent", "passwd", "codex-agent"]).returncode != 0
-assert any(p.read_text() == log for p in Path("/var/lib").glob("phone-sudo-audit.*/data/audit.jsonl"))
+assert any(p.read_text() == log for p in Path("/var/lib").glob("agent-sudo-audit.*/data/audit.jsonl"))
 print("PASS", host)

@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 line = os.environ.get("SSH_ORIGINAL_COMMAND", "")
-argv = ["/usr/bin/sudo", "-n", "--", "/usr/local/lib/phone-sudo/dispatch.py"]
+argv = ["/usr/bin/sudo", "-n", "--", "/usr/local/lib/agent-sudo/dispatch.py"]
 env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 if line == "maintenance":
     os.execve(argv[0], argv, env)

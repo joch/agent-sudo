@@ -19,8 +19,8 @@ import syslog
 import time
 from uuid import uuid4
 
-BASE = Path("/usr/local/lib/phone-sudo")
-STATE = Path("/var/lib/phone-sudo")
+BASE = Path("/usr/local/lib/agent-sudo")
+STATE = Path("/var/lib/agent-sudo")
 ACTOR = (BASE/"actor").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
 TTL = 120
@@ -88,7 +88,7 @@ def record(host, session, event, **fields):
 
 
 def review(sock, host, session, batch):
-    account = pwd.getpwnam("phone-review")
+    account = pwd.getpwnam("agent-review")
     os.setgroups([])
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
@@ -189,7 +189,7 @@ def main():
     if batch and not first.startswith(b"sudo "):
         return 126
     session = str(uuid4())
-    syslog.openlog("phone-sudo", facility=syslog.LOG_AUTHPRIV)
+    syslog.openlog("agent-sudo", facility=syslog.LOG_AUTHPRIV)
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     pid = os.fork()
     if not pid:

@@ -14,7 +14,7 @@ def validate(host, admin, endpoint, actor):
         raise ValueError("Expected a lowercase DNS hostname beginning with a letter")
     if not dns(domain) or (sep and (not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port)>65535)):
         raise ValueError("Expected Eldstad hostname with optional port")
-    if not re.fullmatch("[a-z_][a-z0-9_-]{0,31}", admin) or admin in ("codex-agent","phone-review"):
+    if not re.fullmatch("[a-z_][a-z0-9_-]{0,31}", admin) or admin in ("codex-agent","agent-review"):
         raise ValueError("Expected a separate admin account")
     if str(UUID(actor)) != actor or not UUID(actor).int:
         raise ValueError("Expected a canonical Eldstad user UUID")

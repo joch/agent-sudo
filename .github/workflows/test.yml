@@ -1,4 +1,4 @@
-name: Verify phone-sudo
+name: Verify agent-sudo
 on: [push, pull_request]
 permissions:
   contents: read

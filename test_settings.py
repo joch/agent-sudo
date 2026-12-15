@@ -16,7 +16,7 @@ class Settings(unittest.TestCase):
     def test_reject_ambiguous_values(self):
         cases = {
             "host": ["ALL", "all", "node\nother", "-n", "node ::", "*.example.org"],
-            "admin": ["phone-review", "codex-agent", "-oProxy", "user@other"],
+            "admin": ["agent-review", "codex-agent", "-oProxy", "user@other"],
             "endpoint": ["https://chat.example.org", "user@chat", "chat:0", "chat:65536",
                          "chat/path", "chat#fragment", "chat:443?query", "chat..example"],
             "actor": ["", "me", "00000000-0000-0000-0000-000000000000"],

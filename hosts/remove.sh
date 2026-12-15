@@ -2,15 +2,15 @@
 # Also called automatically when setup fails before key activation.
 set -eu
 umask 077
-base=/usr/local/lib/phone-sudo
-state=/var/lib/phone-sudo
+base=/usr/local/lib/agent-sudo
+state=/var/lib/agent-sudo
 home=/var/lib/codex-agent
-rule=/etc/sudoers.d/phone-sudo
+rule=/etc/sudoers.d/agent-sudo
 config=/etc/ssh/sshd_config
 [ "$(id -u)" = 0 ] && [ -f "$base/remove.sh" ] || exit 1
 rm -f "$base/authorized_keys" "$rule"
 visudo -c >/dev/null
-for name in codex-agent phone-review; do
+for name in codex-agent agent-review; do
     if getent passwd "$name" >/dev/null && pgrep -u "$name" >/dev/null; then
         sleep 2
         if pgrep -u "$name" >/dev/null; then
@@ -19,12 +19,12 @@ for name in codex-agent phone-review; do
         fi
     fi
 done
-if grep -Fq '# BEGIN managed phone-sudo' "$config"; then
+if grep -Fq '# BEGIN managed agent-sudo' "$config"; then
     if ! cmp -s "$config" "$base/candidate"; then
-        echo "SSH config changed. Preserve edits and remove the phone-sudo block manually before retrying." >&2
+        echo "SSH config changed. Preserve edits and remove the agent-sudo block manually before retrying." >&2
         exit 1
     fi
-    tmp=$(mktemp /etc/ssh/.phone-sudo.XXXXXXXX)
+    tmp=$(mktemp /etc/ssh/.agent-sudo.XXXXXXXX)
     cp -p "$config" "$tmp"
     cat "$base/before" > "$tmp"
     /usr/sbin/sshd -t -f "$tmp"
@@ -37,16 +37,16 @@ if [ -d "$state" ]; then
     chmod 700 "$state"
     rm -f "$state/webhook" "$state/pending.lock"
     if ! rmdir "$state" 2>/dev/null; then
-        archive=$(mktemp -d /var/lib/phone-sudo-audit.XXXXXXXX)
+        archive=$(mktemp -d /var/lib/agent-sudo-audit.XXXXXXXX)
         mv "$state" "$archive/data"
         echo "Audit retained in $archive/data"
     fi
 fi
-for name in codex-agent phone-review; do
+for name in codex-agent agent-review; do
     if getent passwd "$name" >/dev/null; then userdel "$name"; fi
 done
 if [ -d "$home" ]; then rmdir "$home"; fi
 rm -f "$base/dispatch.py" "$base/decisions.py" "$base/host" "$base/endpoint" "$base/actor" "$base/force" "$base/remove.sh" \
       "$base/before" "$base/candidate" "$base/match"
 rmdir "$base"
-echo 'Local phone sudo removed. Retire only unused webhooks.'
+echo 'Local agent-sudo removed. Retire only unused webhooks.'
