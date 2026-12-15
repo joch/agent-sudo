@@ -3,8 +3,8 @@
 The dedicated SSH key can request elevation. Keep the agent isolated from
 admin credentials, service sockets, writable privileged scripts and other
 root-equivalent access. Review effective sshd and sudo policies for the
-actual source network. The installer checks a loopback context and a few
-sudo probes. It cannot certify every local or directory-based policy.
+actual source network. The installer compares human SSH settings and checks agent restrictions
+on the setup route and loopback. It also performs limited sudo probes. It cannot certify every local or directory-based policy.
 
 The root-owned forced command invokes one no-argument sudo dispatcher.
 A separate reviewer drops privileges before calling Eldstad. Each SSH
@@ -26,9 +26,60 @@ SSH logs. Pattern checks cannot reliably detect sensitive data. Use
 host-managed credentials. Protect and rotate the webhook like a password.
 Keep credentials, logs, private keys and real deployment settings out of Git.
 
-The system journal records execution events and digests. The reviewer
-also writes decision metadata to /var/lib/agent-sudo/audit.jsonl. Neither
-is tamper-proof against root. Configure retention and independent log
-shipping according to your requirements. In an incident use a separate
-admin connection, disable access, review running processes and investigate
-persistent changes before trusting the host again.
+## Privacy and rotation
+
+Treat the private channel and all its viewers as recipients of individually
+reviewed arguments and reasons. Use a dedicated webhook per host, minimize
+channel membership, hide notification previews, and set retention for chat
+and backups. Screening runs on submitted text, parsed fields and the resolved
+path. It may decline benign commands and cannot reliably recognize secrets.
+Never retry by disguising sensitive values. Use credentials managed on the
+host. Treat the command output returned to the worker as sensitive too.
+
+For suspected disclosure, stop the worker and revoke the webhook in Eldstad.
+From independent recovery access, end active connections, investigate any
+executed work, and rotate exposed credentials. Reprovision with a fresh
+webhook through the hidden installer prompt after removal. Rotate the key
+if necessary. Verify both denial and approval before resuming automation.
+
+## Reading the audit trail
+
+- The journal tag `agent-sudo` carries decision and execution metadata.
+  The reviewer also records decisions in `/var/lib/agent-sudo/audit.jsonl`.
+  The configured actor identifies the expected approver. A pending request
+  or timeout does not imply the actor took an action.
+- The root dispatcher appends to `/var/log/agent-sudo/operations.jsonl`
+  (root-only 0600 in a root-only 0700 directory). Match `session` and
+  `invocation` across streams. Identical commands have distinct invocation
+  IDs. The digest covers the resolved operation including the reason.
+  `request` and `message` identify the decision or window control.
+  `grant` links window use to the originating approval request.
+- An attempt records the resolved executable, file identity, decision
+  source and target. Only follow-up attempts under a window store the
+  screened argument vector in plaintext in this protected file. They
+  omit the reason. Keep windows disabled if that storage is unacceptable.
+  Credentials that escape screening could be retained. Do not copy raw
+  records into chat, ordinary logs or bug reports.
+- `submitted` means the request reached the dispatcher. Parsing failures
+  before that point are not ledger entries. `not-authorized` means no
+  usable grant was returned. Check the decision log for the cause.
+  `attempt` precedes final checks. `cancelled` means those checks blocked
+  execution. `start` marks a launch attempt. `launch-error` records a
+  failed launch. `exit` records the return code, including nonzero exits.
+  Missing outcomes are unknown. Never infer success or retry solely from
+  SSH status 126.
+- A failed pre-execution ledger write prevents dispatch. A failure after
+  execution stops the batch and cannot undo the command. Check the journal
+  for `audit-error`. Monitor free space. Rotate by renaming the ledger
+  between sessions and secure the archives. The next write creates a new
+  0600 file. Set a deletion schedule for archives, backups and removed
+  installations. Local records are mutable by root. For independent
+  retention ship only the required fields to an independently protected
+  destination. This tool provides no off-host integrity guarantee.
+
+## Reporting security concerns
+
+Use a private report to the maintainer. If GitHub private vulnerability
+reporting is enabled, use the repository Security tab. Keep sensitive
+details out of public issues. Include the revision, operating system,
+expected behavior and a sanitized description of what you observed.

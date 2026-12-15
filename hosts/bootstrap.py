@@ -9,27 +9,28 @@ import subprocess as sp
 import sys
 import zlib
 
-from settings import validate
+from settings import validate, window_limit
 
 HERE = Path(__file__).resolve().parent
 
 
-def bundle(pub, host, admin, endpoint, actor):
+def bundle(pub, host, admin, endpoint, actor, max_window_minutes=0):
     settings = validate(host, admin, endpoint, actor)
+    settings["max_window_minutes"] = window_limit(max_window_minutes)
     fields = pub.split()
     if len(fields) < 2 or fields[0] != "ssh-ed25519" or not re.fullmatch("[a-zA-Z0-9+/=]+", fields[1]):
         raise ValueError("Expected an Ed25519 public key")
     files = {name: (HERE/name).read_text() for name in
-             ("dispatch.py", "force", "install.sh", "remove.sh", "settings.py")}
+             ("dispatch.py", "force", "install.sh", "remove.sh", "settings.py", "privacy.py")}
     files.update({"decisions.py": (HERE.parent/"decisions.py").read_text(),
                   "agent.pub": " ".join(fields[:2])+"\n", **settings})
     data = base64.b64encode(zlib.compress(json.dumps(files).encode())).decode()
-    return f"""import base64,json,tempfile,subprocess,zlib
+    return f"""import base64,json,tempfile,subprocess,sys,zlib
 from pathlib import Path
 with tempfile.TemporaryDirectory(dir='/root') as work:
     for name, content in json.loads(zlib.decompress(base64.b64decode('{data}'))).items():
         (Path(work)/name).write_text(content)
-    subprocess.run(['/bin/sh','install.sh'],cwd=work,check=True)
+    subprocess.run(['/bin/sh','install.sh',sys.argv[1]],cwd=work,check=True)
 """
 
 
@@ -41,6 +42,12 @@ def main():
     parser.add_argument("--eldstad", required=True, help="HTTPS hostname, optionally with port")
     parser.add_argument("--actor", required=True, help="Approver's immutable Eldstad user UUID")
     parser.add_argument("--public-key", type=Path, required=True, help="Dedicated Ed25519 .pub file")
+    parser.add_argument("--max-window-minutes", choices=(0, 15, 60), type=int, default=0,
+                        help="Largest unrestricted root window (default 0). Enabling windows stores subsequent argv in a root-only file.")
+    parser.add_argument("--confirm-isolation", action="store_true", required=True,
+                        help="I verified the worker cannot use admin credentials, privileged "
+                             "services or the approver's Eldstad sessions and tools, and "
+                             "connects over the same SSH route used for setup")
     args = parser.parse_args()
     address = args.address or args.host
     if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9.-]*", address):
@@ -50,10 +57,14 @@ def main():
     if args.public_key.suffix != ".pub":
         parser.error("Supply only a .pub file")
     try:
-        payload = bundle(args.public_key.read_text(), args.host, args.admin, args.eldstad, args.actor)
+        payload = bundle(args.public_key.read_text(), args.host, args.admin, args.eldstad,
+                         args.actor, args.max_window_minutes)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    command = "sudo /usr/bin/python3 -I -c " + shlex.quote(payload)
+    if args.max_window_minutes:
+        print("Timed grants allow unrestricted root. Subsequent arguments are retained "
+              "in the root-only operations log. Never include secrets.", file=sys.stderr)
+    command = "sudo /usr/bin/python3 -I -c " + shlex.quote(payload) + ' "$SSH_CONNECTION"'
     return sp.call(["ssh", "-t", "-oStrictHostKeyChecking=yes", "-oControlPath=none",
                     args.admin+"@"+address, command])
 

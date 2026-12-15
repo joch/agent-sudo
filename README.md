@@ -6,12 +6,19 @@ When an agent requests root access, the original SSH connection waits.
 Review the host, target user, executable, arguments and reason in a private
 [Eldstad](https://eldstad.cloud/) channel on desktop or mobile. Choose
 **Approve once** or **Deny**. Unanswered requests expire after two minutes.
-For maintenance, you can grant the same SSH channel 15 minutes or one hour.
+New installations require a decision for each command. A host administrator
+can enable unrestricted root windows for 15 minutes, or for 15 minutes and
+one hour. A window is limited to the original SSH channel.
+
+**Never include secrets in arguments or reasons.** Even a denied command
+can reach chat history and notification previews. Enabling windows also
+enables local storage of subsequent command arguments. Review [the privacy
+and retention rules](SECURITY.md) before installation.
 
 ## What ran?
 
 An approval and a successful command are different events. Use the session
-ID and command digest in the host journal to follow a request from decision
+ID, unique invocation ID and command digest in the host journal to follow a request from decision
 through execution. For example, an approved identity check and a denied
 request leave different records.
 
@@ -21,9 +28,13 @@ request leave different records.
 | Denied | `deny` → `finished` | 0 |
 | Timed out | `expired` → `finished` | 0 |
 
-The journal records digests, not the command text. Keep the corresponding
-Eldstad message for context. Review the [audit limits](SECURITY.md) before
-relying on local records. The server polls Eldstad over outbound HTTPS.
+The journal contains metadata. Keep the Eldstad message for the arguments
+of each individually presented request. Later commands under a window have
+no individual message. Their argument vectors are in the protected host
+ledger at `/var/log/agent-sudo/operations.jsonl`. A submitted request or a
+launch attempt alone cannot establish that the command ran. See
+[how to interpret incomplete records](SECURITY.md). The server polls Eldstad
+over outbound HTTPS.
 
 This is an experimental tool for a dedicated SSH account. Human admins
 keep their existing login and sudo flow. Any SSH client can use the
@@ -43,7 +54,7 @@ OpenSSH and sudo, substitutes the SSH service reload and shortens deadlines.
 Never run the container's test.py on a real host.
 
 ```sh
-python3 -m unittest -v test_settings
+python3 -m unittest -v test_settings test_privacy test_decisions
 sh hosts/test.sh ubuntu:24.04
 sh hosts/test.sh debian:13-slim
 ```
@@ -52,27 +63,46 @@ Look for `PASS lab-node`. Tests exercise installation and rollback,
 wrong keys, host and actor mismatches, replay, denial, timeout, window
 reuse, revocation, expiry, audit retention and service failure.
 
+## Verify independence before installation
+
+Run the agent in a separate worker environment. From that environment,
+verify that it has only its dedicated key and cannot use human SSH keys,
+a shared SSH agent, privileged service sockets, an admin console or the
+approver’s browser, chat credentials or automation tools. Check the
+effective SSH and sudo rules for the worker and any alternate routes.
+Use a separate human session for recovery and a separately authenticated
+device or profile for decisions. If you cannot establish that separation,
+stop here. The installer requires `--confirm-isolation` as an operator
+attestation. It cannot inspect or isolate your worker for you.
+
 ## Set up one host
 
 1. Start on a disposable Debian 13 or Ubuntu 24.04 host. Use a standard
    systemd setup with the ssh service, OpenSSH, sudo, Python 3.11+, procps,
    CA certificates and a synchronized clock. Check the trusted SSH host key,
    verify human sudo, keep an independent admin session and console recovery
-   available. Check for custom SSH Match blocks and broad sudo rules.
+   available. Use the same network route for setup and worker connections.
+   The installer checks the setup connection and loopback with `sshd -T`
+   and requires `UseDNS no`. Review custom Match blocks and broad sudo
+   grants independently. Other network routes are outside these checks.
 2. Use an Eldstad deployment with incoming integrations and message
    decisions enabled (v0.1.84 contract). Create a private channel, limit
    membership, enable all-message notifications and create one incoming
    webhook per host. Obtain the intended approver's immutable Eldstad user
    UUID from the workspace administrator. Verify the account independently.
-3. On the admin workstation use Python 3.11+ and OpenSSH. Make a separate
-   Ed25519 key per host and protect the private key. Replace the sample
+3. Use Python 3.11+ and OpenSSH. Create a separate Ed25519 key on the
+   worker for each host. Transfer only its public key to the administrator
+   and check its fingerprint independently. Replace the sample
    values below. The first argument must match the server's literal
    `hostname` output. Use a lowercase DNS name beginning with a letter.
    The Eldstad value is the exact HTTPS host with optional port.
 
 ```sh
+# On the isolated worker
 ssh-keygen -t ed25519 -f ~/.ssh/agent-node1
-python3 hosts/bootstrap.py node1 --address node1.example.org \
+
+# On the administrator workstation after verifying the public key
+python3 hosts/bootstrap.py node1 --confirm-isolation --address node1.example.org \
   --admin operator --public-key ~/.ssh/agent-node1.pub \
   --eldstad chat.example.org --actor "$ELDSTAD_USER_ID"
 ```
@@ -108,13 +138,26 @@ run as root from / with empty stdin. Keep secrets out of the entire line.
 
 ## Maintenance
 
+| Installer setting | Choices in maintenance mode |
+| --- | --- |
+| Default or `--max-window-minutes 0` | Approve once or deny |
+| `--max-window-minutes 15` | Also allow 15 minutes |
+| `--max-window-minutes 60` | Also allow 15 minutes or one hour |
+
+Set the option at installation. The root-owned file
+`/usr/local/lib/agent-sudo/max_window_minutes` holds the limit. Use a
+fresh connection after changing policy. Individual SSH commands always
+require their own decision. With windows disabled, space requests by at
+least three seconds. The following immediate batch assumes a host with
+timed grants enabled and an operator who selects a window.
+
 ```sh
 printf '%s\n' "sudo --reason 'Check identities' id" 'sudo whoami' |
   ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o ControlPath=none -i ~/.ssh/agent-node1 codex-agent@node1.example.org maintenance
 ```
 
-Choose **Allow 15 min** or **Allow 1 hour** only when you trust the entire
+Choose **Root for 15 min** or **Root for 1 hour** only when you trust the entire
 batch. Only the first command is displayed in advance. The host checks
 Eldstad before each further command. **End window** blocks subsequent use
 at the next check. A running command can continue. Closing the channel
@@ -130,4 +173,5 @@ first. Close active channels and retry if needed. If SSH configuration has
 drifted, preserve unrelated edits, remove only the marked agent-sudo block,
 validate with `sshd -t`, reload SSH and retry. Verify admin login, agent
 refusal and `visudo -c`. Retain the protected audit archive under
-`/var/lib/agent-sudo-audit.*` and retire the webhook and key.
+`/var/lib/agent-sudo-audit.*` and retire the webhook and key. Removal
+preserves the root ledger separately in `/var/log/agent-sudo/`.
