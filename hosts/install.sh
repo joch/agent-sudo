@@ -10,13 +10,18 @@ rule=/etc/sudoers.d/agent-sudo
 config=/etc/ssh/sshd_config
 target=$(cat host)
 admin=$(cat admin)
-/usr/bin/python3 -I - <<'PYSET'
+context=$(/usr/bin/python3 -I - "$1" <<'PYSET'
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
-from settings import validate
+from settings import validate, connection_context, window_limit
 validate(*(Path(k).read_text() for k in ("host", "admin", "endpoint", "actor")))
+minutes = Path("max_window_minutes").read_text()
+if window_limit(int(minutes)) != minutes:
+    sys.exit("Invalid window limit")
+print(connection_context(sys.argv[1]))
 PYSET
+)
 id "$admin" >/dev/null
 [ "$(id -u)" = 0 ] && [ "$(hostname)" = "$target" ] || exit 1
 [ -f "$config" ] && [ ! -L "$config" ] || exit 1
@@ -61,7 +66,7 @@ install -d -m 755 "$base"
 install -m 700 remove.sh "$base/"
 trap 'sh "$base/remove.sh"' EXIT
 trap 'exit 1' INT TERM HUP
-install -m 644 decisions.py host endpoint actor "$base/"
+install -m 644 decisions.py privacy.py host endpoint actor max_window_minutes "$base/"
 install -m 755 force dispatch.py "$base/"
 install -m 600 match "$base/"
 useradd -r -U -M -d "$state" -s /usr/sbin/nologin agent-review
@@ -89,14 +94,17 @@ install -m 600 "$config" "$base/before"
 cp -p "$config" "$base/candidate"
 cat match >> "$base/candidate"
 /usr/sbin/sshd -t -f "$base/candidate"
-context=host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22
-/usr/sbin/sshd -T -C "user=$admin,$context" > before-human
-/usr/sbin/sshd -T -f "$base/candidate" -C "user=$admin,$context" > after-human
-cmp before-human after-human
-/usr/sbin/sshd -T -f "$base/candidate" -C "user=codex-agent,$context" > effective
-while IFS= read -r setting; do
-    grep -Fqx "$setting" effective || { echo "Missing SSH restriction: $setting"; exit 1; }
-done <<'END'
+# Check both the actual route and the local recovery context. The former
+# uses a numeric client hostname and therefore requires UseDNS no.
+for route in "$context" host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22; do
+    /usr/sbin/sshd -T -C "user=$admin,$route" > before-human
+    /usr/sbin/sshd -T -f "$base/candidate" -C "user=$admin,$route" > after-human
+    cmp before-human after-human
+    /usr/sbin/sshd -T -f "$base/candidate" -C "user=codex-agent,$route" > effective
+    while IFS= read -r setting; do
+        grep -Fqx "$setting" effective || { echo "Missing SSH restriction: $setting"; exit 1; }
+    done <<'END'
+usedns no
 authenticationmethods publickey
 pubkeyauthentication yes
 pubkeyacceptedalgorithms ssh-ed25519
@@ -109,6 +117,17 @@ permittty no
 permituserrc no
 forcecommand /usr/local/lib/agent-sudo/force
 END
+done
+# Retain a protected ledger across removal and reinstallation.
+ledger=/var/log/agent-sudo
+if [ ! -e "$ledger" ] && [ ! -L "$ledger" ]; then
+    mkdir -m 700 "$ledger"
+fi
+[ -d "$ledger" ] && [ ! -L "$ledger" ] && [ "$(stat -c '%u:%g:%a' "$ledger")" = 0:0:700 ] || exit 1
+log="$ledger/operations.jsonl"
+if [ -e "$log" ] || [ -L "$log" ]; then
+    [ -f "$log" ] && [ ! -L "$log" ] && [ "$(stat -c '%u:%g:%a:%h' "$log")" = 0:0:600:1 ] || exit 1
+fi
 install -m 440 policy "$rule"
 visudo -c >/dev/null
 sudo -l -U codex-agent "$base/dispatch.py" >/dev/null

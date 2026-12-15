@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import pwd
-import re
 import shlex
 import shutil
 import signal
@@ -17,29 +16,74 @@ import subprocess
 import sys
 import syslog
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 BASE = Path("/usr/local/lib/agent-sudo")
 STATE = Path("/var/lib/agent-sudo")
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(BASE))
+from privacy import reject_sensitive, safe_label
+
 ACTOR = (BASE/"actor").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
 TTL = 120
 WINDOWS = {"quarter": 900, "hour": 3600}
 CHOICES = [("approve", "Approve once", "primary"), ("deny", "Deny", "danger"),
-           ("quarter", "Allow 15 min", "default"), ("hour", "Allow 1 hour", "default")]
+           ("quarter", "Root for 15 min", "default"), ("hour", "Root for 1 hour", "default")]
 STOP = [("stop", "End window", "danger"), ("flag", "End and flag in audit", "default")]
 ENV = dict(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", USER="root",
            LOGNAME="root", LC_ALL="C")
-SENSITIVE = re.compile(r"password|passwd|secret|token|credential|authorization|bearer|"
-                       r"api[-_]?key|private[-_ ]?key|://|[A-Za-z0-9_+=/-]{48,}", re.I)
+LIMITS = {"0": 2, "15": 3, "60": 4}
+LEDGER = Path("/var/log/agent-sudo")
+REPLY = struct.Struct("!32sd16s16s16sB")
+SOURCES = ("approve", "quarter", "hour", "window-use")
+
+
+def choices(batch):
+    cap = (BASE/"max_window_minutes").read_text().strip()
+    return CHOICES[:LIMITS[cap] if batch else 2]
+
+
+def ledger(event, **fields):
+    try:
+        write_entry(event, **fields)
+    except OSError:
+        record(fields["host"], fields["session"], "audit-error",
+               invocation=fields["invocation"], failed_event=event)
+        raise
+
+
+def write_entry(event, **fields):
+    """Only the privileged parent writes this file. Never send argv to syslog."""
+    directory = os.open(LEDGER, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(directory)
+        if info.st_uid or info.st_gid or stat.S_IMODE(info.st_mode) != 0o700:
+            raise PermissionError()
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open("operations.jsonl", flags, 0o600, dir_fd=directory)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_gid
+                    or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+                raise PermissionError()
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            data = (json.dumps(dict(time=time.time(), event=event, **fields)) + "\n").encode()
+            if os.write(fd, data) != len(data):
+                raise OSError()
+            os.fsync(fd)
+            os.fsync(directory)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
 
 
 def parse(line):
     if not line.endswith(b"\n") or len(line) > 1600:
         raise ValueError()
     text = line[:-1].decode("ascii")
-    if not text.isprintable() or SENSITIVE.search(text):
-        raise ValueError()
+    reject_sensitive(text)
     args = shlex.split(text)
     if not args or args.pop(0) != "sudo":
         raise ValueError()
@@ -68,10 +112,10 @@ def parse(line):
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError()
     args[0] = executable
-    if SENSITIVE.search(" ".join([reason, *args])):
-        raise ValueError()
+    reject_sensitive(reason, *args)
+    reject_sensitive(str(path))
     packet = json.dumps(dict(reason=reason, argv=args, executable=str(path))).encode()
-    if len(packet) > 1700 or SENSITIVE.search(str(path)):
+    if len(packet) > 1700:
         raise ValueError()
     return packet, args, path, identity(path)
 
@@ -93,23 +137,26 @@ def review(sock, host, session, batch):
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
     os.chdir(STATE)
-    sys.path.insert(0, str(BASE))
     from decisions import Decision, now
     route = dict(endpoint=ORIGIN)
     window = None
 
     def audit(event, decision):
         entry = record(host, session, event, request=decision.key, message=decision.message,
-                       actor=ACTOR, sha256=digest, time=time.time())
+                       actor=ACTOR, sha256=digest, time=time.time(),
+                       invocation=str(invocation), grant=grant)
         with open("audit.jsonl", "a") as log:
             print(entry, file=log, flush=True)
             os.fsync(log.fileno())
 
-    while packet := sock.recv(2048):
+    grant = None
+    while envelope := sock.recv(2048):
+        invocation = UUID(bytes=envelope[:16])
+        packet = envelope[16:]
         signal.alarm(TTL + 8)
         digest = hashlib.sha256(packet).hexdigest()
         if window:
-            if not window.active():
+            if not window.active() or choice not in {c[0] for c in choices(batch)}:
                 audit("expired", window)
                 return
             action = window.read()
@@ -118,13 +165,17 @@ def review(sock, host, session, batch):
                 return
             audit("window-use", window)
             approval = window
+            source = "window-use"
         else:
             fence = chr(96) * 3
             body = packet.decode().replace(chr(96), r"\u0060")
-            notice = "Timed access allows any further command in this SSH channel.\n" if batch else ""
+            offered = choices(batch)
+            notice = ("Timed access grants unrestricted root in this SSH channel. "
+                      "Later command arguments are logged locally.\n" if len(offered) > 2 else "")
             prompt = (f"**{host}** · codex-agent → root (uid 0)\n{notice}"
                       f"{fence}\n{body}\n{fence}")
-            approval = Decision(ACTOR, "Sudo request", prompt, CHOICES if batch else CHOICES[:2], TTL, **route)
+            approval = Decision(ACTOR, "Sudo request", prompt, offered, TTL, **route)
+            grant = approval.key
             with open("pending.lock", "a+") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 lock.seek(0)
@@ -142,6 +193,7 @@ def review(sock, host, session, batch):
                         time.sleep(1)
                         choice = approval.read()
                     audit(choice, approval)
+                    source = choice
                     if choice in WINDOWS:
                         duration = WINDOWS[choice]
                         window = Decision(ACTOR, "Maintenance window",
@@ -162,7 +214,9 @@ def review(sock, host, session, batch):
         if not approval.active() or (window and not window.active()):
             return
         deadline = min(now()+2, approval.deadline, window.deadline if window else approval.deadline)
-        sock.sendall(hashlib.sha256(packet).digest() + struct.pack("!d", deadline))
+        sock.sendall(REPLY.pack(hashlib.sha256(envelope).digest(), deadline,
+                                UUID(approval.key).bytes, UUID(approval.message).bytes,
+                                UUID(grant).bytes, SOURCES.index(source)))
         signal.alarm(0)
     if window:
         window.cancel()
@@ -203,6 +257,7 @@ def main():
     child.close()
     parent.settimeout(TTL + 10)
     completed = 0
+    active_grant = None
     try:
         while True:
             signal.alarm(3600)
@@ -211,18 +266,60 @@ def main():
             if not line:
                 return 0 if completed else 126
             packet, argv, path, expected = parse(line)
-            digest = hashlib.sha256(packet)
-            parent.sendall(packet)
-            response = parent.recv(41)
-            if (len(response) != 40 or response[:32] != digest.digest()
-                    or not time.clock_gettime(time.CLOCK_BOOTTIME) < struct.unpack("!d", response[32:])[0]):
+            invocation = uuid4()
+            envelope = invocation.bytes + packet
+            fields = dict(host=host, session=session, invocation=str(invocation),
+                          sha256=hashlib.sha256(packet).hexdigest(), actor=ACTOR,
+                          caller="codex-agent", target_uid=0, program=safe_label(path))
+            ledger("submitted", **fields)
+            parent.sendall(envelope)
+            response = parent.recv(REPLY.size + 1)
+            if len(response) != REPLY.size:
+                ledger("not-authorized", **fields)
                 return 126
-            if identity(path) != expected or Path(argv[0]).resolve(strict=True) != path:
+            binding, deadline, request, message, grant, index = REPLY.unpack(response)
+            source = SOURCES[index]
+            if (binding != hashlib.sha256(envelope).digest()
+                    or not time.clock_gettime(time.CLOCK_BOOTTIME) < deadline):
+                ledger("invalid-authorization", **fields)
                 return 126
-            record(host, session, "start", sha256=digest.hexdigest())
-            result = subprocess.run(argv, executable=path, env=ENV, stdin=subprocess.DEVNULL, cwd="/", close_fds=True)
+            fields.update(source=source, request=str(UUID(bytes=request)),
+                          message=str(UUID(bytes=message)), grant=str(UUID(bytes=grant)))
+            # Recheck the root policy after polling, including previously opened windows.
+            if source == "window-use":
+                if not active_grant or grant != active_grant[0]:
+                    ledger("invalid-authorization", **fields)
+                    return 126
+                permission = active_grant[1]
+            else:
+                permission = source
+                if grant != request:
+                    ledger("invalid-authorization", **fields)
+                    return 126
+            if permission not in {c[0] for c in choices(batch)}:
+                ledger("policy-refused", **fields)
+                return 126
+            if source in WINDOWS:
+                active_grant = (grant, source)
+            details = dict(executable=str(path), identity=expected)
+            if source == "window-use":
+                details["argv"] = argv
+            ledger("attempt", **fields, **details)
+            if (identity(path) != expected or Path(argv[0]).resolve(strict=True) != path
+                    or not time.clock_gettime(time.CLOCK_BOOTTIME) < deadline):
+                ledger("cancelled", **fields)
+                return 126
+            record(**fields, event="start")
+            try:
+                result = subprocess.run(argv, executable=path, env=ENV, stdin=subprocess.DEVNULL,
+                                        cwd="/", close_fds=True)
+            except OSError as exc:
+                record(**fields, event="launch-error", errno=exc.errno)
+                ledger("launch-error", **fields, errno=exc.errno)
+                return 126
             completed += 1
-            record(host, session, "exit", sha256=digest.hexdigest(), code=result.returncode)
+            record(**fields, event="exit", code=result.returncode)
+            ledger("exit", **fields, code=result.returncode)
             if not batch or result.returncode:
                 return result.returncode if result.returncode >= 0 else 128-result.returncode
     finally:

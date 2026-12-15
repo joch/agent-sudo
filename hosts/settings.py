@@ -19,3 +19,21 @@ def validate(host, admin, endpoint, actor):
     if str(UUID(actor)) != actor or not UUID(actor).int:
         raise ValueError("Expected a canonical Eldstad user UUID")
     return dict(host=host, admin=admin, endpoint=endpoint, actor=actor)
+
+
+def window_limit(minutes):
+    if type(minutes) is not int or minutes not in (0, 15, 60):
+        raise ValueError("Expected 0, 15 or 60 minutes")
+    return str(minutes)
+
+
+def connection_context(connection):
+    """Build sshd -C input from the server-provided SSH_CONNECTION tuple."""
+    from ipaddress import ip_address
+    client, source, server, port = connection.split()
+    if "%" in connection or ip_address(client).version != ip_address(server).version:
+        raise ValueError("Expected two addresses from the same IP family")
+    for number in (source, port):
+        if not re.fullmatch("[1-9][0-9]{0,4}", number) or int(number) > 65535:
+            raise ValueError("Expected an SSH port")
+    return f"host={client},addr={client},laddr={server},lport={port}"

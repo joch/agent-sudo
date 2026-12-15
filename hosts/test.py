@@ -25,6 +25,7 @@ run("""set -eu
 mkdir -p /run/sshd
 printf '#!/bin/sh\\n[ "$*" = "reload ssh" ]\\n' > /usr/bin/systemctl
 chmod +x /usr/bin/systemctl
+dpkg-query -W sudo openssh-server python3
 ssh-keygen -A
 echo "127.0.0.1 $(hostname)" >> /etc/hosts
 ssh-keygen -q -t ed25519 -N '' -f agent
@@ -44,7 +45,7 @@ def install(value):
     cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver)
     pid, fd = pty.fork()
     if not pid:
-        os.execv("/usr/bin/python3", ["python3", "-I", "-c", cmd])
+        os.execv("/usr/bin/python3", ["python3", "-I", "-c", cmd, "127.0.0.1 45000 127.0.0.1 22"])
     signal.alarm(20)
     output = b""
     sent = False
@@ -90,6 +91,7 @@ source.write_text(source.read_text()
 
 seen = []
 records = {}
+offers = []
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -106,7 +108,8 @@ class Fixture(BaseHTTPRequestHandler):
             assert key not in records and host in body["text"]
             assert secret not in str(body) and body["actorId"] == approver
             if body["heading"] == "Sudo request":
-                assert len(body["choices"]) == (4 if "Timed access" in body["text"] else 2)
+                offers.append([item["id"] for item in body["choices"]])
+                assert ("unrestricted root" in body["text"].lower()) == (len(offers[-1]) > 2)
             seen.append(key)
             records[key] = dict(requestId=key, messageId=str(uuid4()), state="pending",
                                 actorId=None, choiceId=None, decidedAt=None, expiresAt=body["expiresAt"])
@@ -168,6 +171,44 @@ assert not seen
 for choice in ["approve", "deny", "wrong", "replay", "timeout"]:
     check("sudo --reason 'Check identity' id", choice == "approve")
 assert len(seen) == 5
+policy = base/"max_window_minutes"
+assert policy.read_text().strip() == "0"
+ledger = Path("/var/log/agent-sudo/operations.jsonl")
+assert ledger.stat().st_uid == 0 and ledger.stat().st_mode & 0o777 == 0o600
+assert run(["runuser", "-u", "agent-review", "--", "test", "-r", str(ledger)]).returncode == 1
+
+def batch(lines, expected, output=b""):
+    result = run(ssh+["maintenance"], input=lines, capture_output=True, timeout=15)
+    assert result.returncode == expected and result.stdout == output, result.returncode
+
+choice = "quarter"
+batch(b"sudo id\n", 126)
+assert offers[-1] == ["approve", "deny"]
+choice = "approve"
+start = len(offers)
+batch(b"sudo whoami\nsudo whoami\n", 0, b"root\nroot\n")
+assert len(offers) == start + 2
+policy.write_text("invalid")
+batch(b"sudo id\n", 126)
+assert len(offers) == start + 2
+policy.write_text("15")
+choice = "hour"
+batch(b"sudo id\n", 126)
+assert offers[-1] == ["approve", "deny", "quarter"]
+choice = "quarter"
+check("sudo id")
+assert offers[-1] == ["approve", "deny"]
+choice = "approve"
+batch(b"sudo false\n", 1)
+broken = Path("/usr/bin/fixture-unlaunchable")
+broken.write_text("#!/nonexistent-fixture-interpreter\n")
+broken.chmod(0o755)
+batch(b"sudo fixture-unlaunchable\n", 126)
+assert '"event": "launch-error"' in ledger.read_text()
+ledger.chmod(0o644)
+check("sudo id")
+ledger.chmod(0o600)
+print("PASS host window limits, one-off isolation, ledger permissions")
 
 
 def start_window():
@@ -183,6 +224,9 @@ def start_window():
 choice = "quarter"
 shell = start_window()
 choice = "timeout"  # stop control stays pending
+shell.stdin.write(b"sudo printf audit-fixture\n")
+shell.stdin.flush()
+assert shell.stdout.read(13) == b"audit-fixture"
 shell.stdin.write(b"sudo whoami\n")
 shell.stdin.flush()
 assert shell.stdout.readline() == b"root\n"
@@ -196,8 +240,10 @@ shell = start_window()
 time.sleep(3.2)
 out, _ = shell.communicate(b"sudo id\n", timeout=10)
 assert shell.returncode != 0 and not out
+policy.write_text("60")
 choice = "hour"
 shell = start_window()
+assert offers[-1] == ["approve", "deny", "quarter", "hour"]
 server.shutdown()
 server.server_close()
 out, _ = shell.communicate(b"sudo id\n", timeout=10)
@@ -206,7 +252,35 @@ check("sudo id")
 log = (state/"audit.jsonl").read_text()
 assert secret not in log and "Check identity" not in log
 assert all(f'"event": "{e}"' in log for e in ["bound","deny","approve","expired","window-use","stop"])
+events = [json.loads(row) for row in ledger.read_text().splitlines()]
+review = [json.loads(row) for row in log.splitlines()]
+assert secret not in ledger.read_text() and "Check identity" not in ledger.read_text()
+attempts = {e["invocation"]: e for e in events if e["event"] == "attempt"}
+assert len(attempts) == 10, [(e["program"],e["event"]) for e in events]
+for invocation, attempt in attempts.items():
+    matching = [e for e in review if e["invocation"] == invocation and e["event"] == attempt["source"]]
+    assert len(matching) == 1 and matching[0]["sha256"] == attempt["sha256"]
+    assert attempt["actor"] == approver and attempt["request"] == matching[0]["request"]
+    assert attempt["message"] == matching[0]["message"]
+    assert attempt["session"] == matching[0]["session"]
+    assert attempt["executable"].startswith("/")
+    if attempt["source"] == "window-use":
+        assert attempt["argv"] in (["/usr/bin/whoami"], ["/usr/bin/printf", "audit-fixture"])
+        assert any(e["request"] == attempt["grant"] and e["source"] == "quarter"
+                   for e in attempts.values())
+    else:
+        assert "argv" not in attempt
+for event in review:
+    if event["event"] in ("deny","expired","stop","error"):
+        assert event["invocation"] not in attempts
+assert "audit-fixture" not in log
+assert any(e.get("argv") == ["/usr/bin/printf", "audit-fixture"] for e in events)
+assert any(e["event"] == "exit" and e["code"] == 1 for e in events)
+assert any(e["event"] == "launch-error" for e in events)
+assert len({e["invocation"] for e in events if e["event"] in ("exit","launch-error")}) == len(attempts)
+print("PASS correlated root audit, refusal, nonzero exit, launch failure")
 run(["sh", str(base/"remove.sh")], check=True)
+assert ledger.exists()
 assert not base.exists() and not state.exists() and config.read_bytes() == before
 assert not Path("/etc/sudoers.d/agent-sudo").exists()
 assert run(["getent", "passwd", "codex-agent"]).returncode != 0
