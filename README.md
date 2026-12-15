@@ -10,6 +10,10 @@ New installations require a decision for each command. A host administrator
 can enable unrestricted root windows for 15 minutes, or for 15 minutes and
 one hour. A window is limited to the original SSH channel.
 
+<img src="docs/eldstad-single.png" width="414" alt="Eldstad asks whether to approve or deny a single request to run /usr/bin/id as root on node1.">
+
+*Eldstad at mobile width with fictional data. [See the maintenance controls](#maintenance).*
+
 **Never include secrets in arguments or reasons.** Even a denied command
 can reach chat history and notification previews. Enabling windows also
 enables local storage of subsequent command arguments. Review [the privacy
@@ -244,6 +248,19 @@ at the next check. A running command can continue. Closing the channel
 ends the grant. A nonzero command exit ends the batch. If you choose
 **Approve once**, the next line needs a fresh approval and is subject to
 the three-second prompt limit.
+
+### Maintenance in Eldstad
+
+With both durations enabled, the approver can still choose **Approve once**
+to authorize only the displayed command.
+
+<img src="docs/eldstad-batch.png" width="414" alt="An uptime request with Approve once, Deny, Root for 15 min and Root for 1 hour buttons.">
+
+After a timed approval, a second message lets the approver end that
+window early. **End and flag in audit** also flags the session when
+the host next checks the window.
+
+<img src="docs/eldstad-stop.png" width="414" alt="A 15-minute maintenance window with End window and End and flag in audit controls.">
 
 ## Remove
 
