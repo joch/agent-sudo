@@ -41,8 +41,11 @@ sys.path.insert(0, "/fixture/hosts")
 from bootstrap import bundle
 
 
-def install(value):
-    cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver)
+agent = os.environ.get("AGENT_SUDO_TEST_USER", "agent")
+
+
+def install(value, *, collision=False):
+    cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver, agent_user=agent)
     pid, fd = pty.fork()
     if not pid:
         os.execv("/usr/bin/python3", ["python3", "-I", "-c", cmd, "127.0.0.1 45000 127.0.0.1 22"])
@@ -66,6 +69,9 @@ def install(value):
     result = os.waitpid(pid, 0)[1]
     signal.alarm(0)
     assert secret.encode() not in output
+    if collision:
+        assert result and not sent and b"already present" in output.lower()
+        return result
     if not sent or (value == url and result):
         print(output[-900:])
     assert sent
@@ -77,11 +83,23 @@ config = Path("/etc/ssh/sshd_config")
 before = config.read_bytes()
 base = Path("/usr/local/lib/agent-sudo")
 state = Path("/var/lib/agent-sudo")
+# An existing account, group or home must survive refused provisioning.
+home = Path("/var/lib/agent-sudo-user")
+home.mkdir()
+install(url, collision=True)
+home.rmdir()
+run(["groupadd", agent], check=True)
+install(url, collision=True)
+run(["groupdel", agent], check=True)
+run(["useradd", "-M", "-N", "-g", "nogroup", agent], check=True)
+install(url, collision=True)
+run(["userdel", agent], check=True)
 assert install(url.replace("localhost:", "other.invalid:")) != 0
 assert not base.exists() and not state.exists() and config.read_bytes() == before
 assert install(url) == 0
-assert run(["runuser", "-u", "codex-agent", "--", "test", "-r", str(state/"webhook")]).returncode == 1
-assert run(["sudo", "-l", "-U", "codex-agent", "/usr/bin/id"]).returncode != 0
+assert (base/"agent_user").read_text() == agent
+assert run(["runuser", "-u", agent, "--", "test", "-r", str(state/"webhook")]).returncode == 1
+assert run(["sudo", "-l", "-U", agent, "/usr/bin/id"]).returncode != 0
 run(["/usr/sbin/sshd", "-o", "ListenAddress=127.0.0.1"], check=True)
 source = base/"dispatch.py"
 source.write_text(source.read_text()
@@ -106,6 +124,7 @@ class Fixture(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             key = body["requestId"]
             assert key not in records and host in body["text"]
+            assert f"{agent} → root" in body["text"]
             assert secret not in str(body) and body["actorId"] == approver
             if body["heading"] == "Sudo request":
                 offers.append([item["id"] for item in body["choices"]])
@@ -137,7 +156,7 @@ server.socket = tls.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-target = "codex-agent@127.0.0.1"
+target = agent+"@127.0.0.1"
 ssh = ["ssh", "-oStrictHostKeyChecking=accept-new", "-oBatchMode=yes", "-oIdentitiesOnly=yes"]
 for method in ("password", "keyboard-interactive", "none"):
     attempt = run(ssh + ["-v", "-oPreferredAuthentications="+method, target, "sudo id"],
@@ -260,6 +279,7 @@ assert len(attempts) == 10, [(e["program"],e["event"]) for e in events]
 for invocation, attempt in attempts.items():
     matching = [e for e in review if e["invocation"] == invocation and e["event"] == attempt["source"]]
     assert len(matching) == 1 and matching[0]["sha256"] == attempt["sha256"]
+    assert attempt["caller"] == agent
     assert attempt["actor"] == approver and attempt["request"] == matching[0]["request"]
     assert attempt["message"] == matching[0]["message"]
     assert attempt["session"] == matching[0]["session"]
@@ -279,10 +299,16 @@ assert any(e["event"] == "exit" and e["code"] == 1 for e in events)
 assert any(e["event"] == "launch-error" for e in events)
 assert len({e["invocation"] for e in events if e["event"] in ("exit","launch-error")}) == len(attempts)
 print("PASS correlated root audit, refusal, nonzero exit, launch failure")
+# Cleanup must fail closed if the managed account identity has drifted.
+run(["usermod", "-c", "changed", agent], check=True)
+assert run(["sh", str(base/"remove.sh")]).returncode != 0
+assert run(["id", agent]).returncode == 0 and not (base/"authorized_keys").exists()
+run(["usermod", "-c", "", agent], check=True)
 run(["sh", str(base/"remove.sh")], check=True)
+assert not home.exists()
 assert ledger.exists()
 assert not base.exists() and not state.exists() and config.read_bytes() == before
 assert not Path("/etc/sudoers.d/agent-sudo").exists()
-assert run(["getent", "passwd", "codex-agent"]).returncode != 0
+assert run(["getent", "passwd", agent]).returncode != 0
 assert any(p.read_text() == log for p in Path("/var/lib").glob("agent-sudo-audit.*/data/audit.jsonl"))
 print("PASS", host)

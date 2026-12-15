@@ -14,8 +14,8 @@ from settings import validate, window_limit
 HERE = Path(__file__).resolve().parent
 
 
-def bundle(pub, host, admin, endpoint, actor, max_window_minutes=0):
-    settings = validate(host, admin, endpoint, actor)
+def bundle(pub, host, admin, endpoint, actor, max_window_minutes=0, *, agent_user="agent"):
+    settings = validate(host, admin, endpoint, actor, agent_user=agent_user)
     settings["max_window_minutes"] = window_limit(max_window_minutes)
     fields = pub.split()
     if len(fields) < 2 or fields[0] != "ssh-ed25519" or not re.fullmatch("[a-zA-Z0-9+/=]+", fields[1]):
@@ -38,6 +38,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", help="Exact output of hostname on the server")
     parser.add_argument("--admin", required=True, help="Existing human sudo account")
+    parser.add_argument("--agent-user", default="agent", help="New, dedicated SSH account (default: agent)")
     parser.add_argument("--address", help="SSH host or alias, defaults to host")
     parser.add_argument("--eldstad", required=True, help="HTTPS hostname, optionally with port")
     parser.add_argument("--actor", required=True, help="Approver's immutable Eldstad user UUID")
@@ -58,7 +59,7 @@ def main():
         parser.error("Supply only a .pub file")
     try:
         payload = bundle(args.public_key.read_text(), args.host, args.admin, args.eldstad,
-                         args.actor, args.max_window_minutes)
+                         args.actor, args.max_window_minutes, agent_user=args.agent_user)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if args.max_window_minutes:

@@ -3,7 +3,7 @@ import re
 from uuid import UUID
 
 
-def validate(host, admin, endpoint, actor):
+def validate(host, admin, endpoint, actor, *, agent_user="agent"):
     def dns(name):
         return len(name) <= 253 and all(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
@@ -14,11 +14,15 @@ def validate(host, admin, endpoint, actor):
         raise ValueError("Expected a lowercase DNS hostname beginning with a letter")
     if not dns(domain) or (sep and (not re.fullmatch("[1-9][0-9]{0,4}", port) or int(port)>65535)):
         raise ValueError("Expected Eldstad hostname with optional port")
-    if not re.fullmatch("[a-z_][a-z0-9_-]{0,31}", admin) or admin in ("codex-agent","agent-review"):
+    # The same literal username is used in sshd_config, sudoers and useradd.
+    if (not re.fullmatch("[a-z][a-z0-9_-]{0,31}", agent_user)
+            or agent_user in ("root", "all", "agent-review", "agent-sudo")):
+        raise ValueError("Expected a dedicated lowercase SSH account name")
+    if not re.fullmatch("[a-z_][a-z0-9_-]{0,31}", admin) or admin in (agent_user, "agent-review"):
         raise ValueError("Expected a separate admin account")
     if str(UUID(actor)) != actor or not UUID(actor).int:
         raise ValueError("Expected a canonical Eldstad user UUID")
-    return dict(host=host, admin=admin, endpoint=endpoint, actor=actor)
+    return dict(host=host, admin=admin, endpoint=endpoint, actor=actor, agent_user=agent_user)
 
 
 def window_limit(minutes):

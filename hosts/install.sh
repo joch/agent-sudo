@@ -5,17 +5,19 @@ umask 077
 export LC_ALL=C
 base=/usr/local/lib/agent-sudo
 state=/var/lib/agent-sudo
-home=/var/lib/codex-agent
+home=/var/lib/agent-sudo-user
 rule=/etc/sudoers.d/agent-sudo
 config=/etc/ssh/sshd_config
 target=$(cat host)
 admin=$(cat admin)
+agent=$(cat agent_user)
 context=$(/usr/bin/python3 -I - "$1" <<'PYSET'
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 from settings import validate, connection_context, window_limit
-validate(*(Path(k).read_text() for k in ("host", "admin", "endpoint", "actor")))
+validate(*(Path(k).read_text() for k in ("host", "admin", "endpoint", "actor")),
+         agent_user=Path("agent_user").read_text())
 minutes = Path("max_window_minutes").read_text()
 if window_limit(int(minutes)) != minutes:
     sys.exit("Invalid window limit")
@@ -28,8 +30,16 @@ id "$admin" >/dev/null
 for path in "$base" "$state" "$home" "$rule"; do
     if [ -e "$path" ] || [ -L "$path" ]; then echo "Already present: $path"; exit 1; fi
 done
-for name in codex-agent agent-review; do
-    if getent passwd "$name" || getent group "$name"; then exit 1; fi
+for name in "$agent" agent-review; do
+    for db in passwd group; do
+        # getent returns 2 for a missing key. Abort on lookup errors.
+        if getent "$db" "$name" >/dev/null; then
+            echo "Account or group already present: $name" >&2
+            exit 1
+        else
+            [ "$?" = 2 ] || exit 1
+        fi
+    done
 done
 command -v pgrep >/dev/null
 command -v systemctl >/dev/null
@@ -38,15 +48,15 @@ key=$(awk 'NR==1 && $1=="ssh-ed25519" && $2 ~ /^[A-Za-z0-9+\/=]+$/ {print $2}' a
 [ -n "$key" ]
 /usr/sbin/sshd -t
 visudo -c >/dev/null
-printf 'codex-agent %s = (root:root) NOPASSWD: NOSETENV: %s/dispatch.py ""\n' "$target" "$base" > policy
+printf '%s %s = (root:root) NOPASSWD: NOSETENV: %s/dispatch.py ""\n' "$agent" "$target" "$base" > policy
 visudo -cf policy
 
 # Keep the Match section at EOF so global directives after a distro Include
 # cannot be captured. Preserve the prior file and reject concurrent changes.
-cat > match <<'END'
+cat > match <<END
 
 # BEGIN managed agent-sudo
-Match User codex-agent
+Match User $agent
     AuthenticationMethods publickey
     PubkeyAuthentication yes
     PubkeyAcceptedAlgorithms ssh-ed25519
@@ -64,14 +74,17 @@ END
 if grep -Fq '# BEGIN managed agent-sudo' "$config"; then exit 1; fi
 install -d -m 755 "$base"
 install -m 700 remove.sh "$base/"
+install -m 644 agent_user "$base/"
 trap 'sh "$base/remove.sh"' EXIT
 trap 'exit 1' INT TERM HUP
 install -m 644 decisions.py privacy.py host endpoint actor max_window_minutes "$base/"
 install -m 755 force dispatch.py "$base/"
 install -m 600 match "$base/"
 useradd -r -U -M -d "$state" -s /usr/sbin/nologin agent-review
-useradd -r -U -M -d "$home" -s /bin/sh codex-agent
-for name in codex-agent agent-review; do
+getent passwd agent-review > "$base/reviewer.passwd"
+useradd -r -U -M -d "$home" -s /bin/sh "$agent"
+getent passwd "$agent" > "$base/agent.passwd"
+for name in "$agent" agent-review; do
     [ "$(id -Gn "$name")" = "$name" ]
     [ "$(passwd -S "$name" | cut -d " " -f 2)" = L ]
 done
@@ -100,7 +113,7 @@ for route in "$context" host=localhost,addr=127.0.0.1,laddr=127.0.0.1,lport=22; 
     /usr/sbin/sshd -T -C "user=$admin,$route" > before-human
     /usr/sbin/sshd -T -f "$base/candidate" -C "user=$admin,$route" > after-human
     cmp before-human after-human
-    /usr/sbin/sshd -T -f "$base/candidate" -C "user=codex-agent,$route" > effective
+    /usr/sbin/sshd -T -f "$base/candidate" -C "user=$agent,$route" > effective
     while IFS= read -r setting; do
         grep -Fqx "$setting" effective || { echo "Missing SSH restriction: $setting"; exit 1; }
     done <<'END'
@@ -130,9 +143,9 @@ if [ -e "$log" ] || [ -L "$log" ]; then
 fi
 install -m 440 policy "$rule"
 visudo -c >/dev/null
-sudo -l -U codex-agent "$base/dispatch.py" >/dev/null
-if sudo -l -U codex-agent /usr/bin/id >/dev/null 2>&1 ||
-   sudo -l -U codex-agent "$base/dispatch.py" extra >/dev/null 2>&1; then exit 1; fi
+sudo -l -U "$agent" "$base/dispatch.py" >/dev/null
+if sudo -l -U "$agent" /usr/bin/id >/dev/null 2>&1 ||
+   sudo -l -U "$agent" "$base/dispatch.py" extra >/dev/null 2>&1; then exit 1; fi
 tmp=$(mktemp /etc/ssh/.agent-sudo.XXXXXXXX)
 cp -p "$base/candidate" "$tmp"
 cmp "$config" "$base/before"
@@ -142,4 +155,4 @@ systemctl reload ssh
 printf 'restrict,command="%s/force" ssh-ed25519 %s\n' "$base" "$key" > "$base/authorized_keys"
 chmod 644 "$base/authorized_keys"
 trap - EXIT INT TERM HUP
-echo "Key-only codex-agent installed on $target"
+echo "Key-only $agent installed on $target"
