@@ -11,7 +11,17 @@ class Settings(unittest.TestCase):
                            endpoint="chat.example.org:8443", actor=str(uuid4()))
 
     def test_roundtrip(self):
-        self.assertEqual(validate(**self.config), dict(self.config, agent_user="agent"))
+        self.assertEqual(validate(**self.config), dict(self.config, agent_user="agent", provider="eldstad"))
+
+    def test_provider_binding(self):
+        discord = dict(self.config, provider="discord", actor="123456789012345678")
+        self.assertEqual(validate(**discord)["provider"], "discord")
+        for actor in ("", "user", self.config["actor"], "01", str(2**64)):
+            with self.assertRaises(ValueError):
+                validate(**dict(discord, actor=actor))
+        for provider in ("unknown", "eldstad"):
+            with self.assertRaises(ValueError):
+                validate(**dict(discord, provider=provider))
 
     def test_agent_user(self):
         for name in ("agent", "codex-agent", "build_2", "x"*32):

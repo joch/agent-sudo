@@ -26,6 +26,7 @@ from privacy import reject_sensitive, safe_label
 
 AGENT = (BASE/"agent_user").read_text()
 ACTOR = (BASE/"actor").read_text()
+PROVIDER = (BASE/"provider").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
 TTL = 120
 WINDOWS = {"quarter": 900, "hour": 3600}
@@ -139,7 +140,7 @@ def review(sock, host, session, batch):
     os.setuid(account.pw_uid)
     os.chdir(STATE)
     from decisions import Decision, now
-    route = dict(endpoint=ORIGIN)
+    route = dict(endpoint=ORIGIN, provider=PROVIDER)
     window = None
 
     def audit(event, decision):

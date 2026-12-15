@@ -41,11 +41,12 @@ sys.path.insert(0, "/fixture/hosts")
 from bootstrap import bundle
 
 
+provider = "eldstad"
 agent = os.environ.get("AGENT_SUDO_TEST_USER", "agent")
 
 
 def install(value, *, collision=False):
-    cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver, agent_user=agent)
+    cmd = bundle(Path("agent.pub").read_text(), host, "root", "localhost:9443", approver, agent_user=agent, provider=provider)
     pid, fd = pty.fork()
     if not pid:
         os.execv("/usr/bin/python3", ["python3", "-I", "-c", cmd, "127.0.0.1 45000 127.0.0.1 22"])
@@ -312,3 +313,87 @@ assert not Path("/etc/sudoers.d/agent-sudo").exists()
 assert run(["getent", "passwd", agent]).returncode != 0
 assert any(p.read_text() == log for p in Path("/var/lib").glob("agent-sudo-audit.*/data/audit.jsonl"))
 print("PASS", host)
+
+# Reinstall with a different account and the actual Discord relay. Only the
+# Discord REST API and the signed human client are simulated.
+import asyncio
+import unittest
+from aiohttp import web
+from test_discord_relay import DiscordRelay, ACTOR
+
+agent = "codex-agent" if agent != "codex-agent" else "build_2"
+approver = ACTOR
+provider = "discord"
+url = secret
+assert install("invalid") != 0
+assert not base.exists() and not state.exists() and config.read_bytes() == before
+assert install(secret) == 0
+assert (base/"provider").read_text() == "discord"
+assert run(["runuser", "-u", agent, "--", "test", "-r", str(state/"webhook")]).returncode == 1
+source.write_text(source.read_text().replace("TTL = 120", "TTL = 5").replace(" < 3:", " < 0:"))
+# The lab stubs systemctl. Re-read the Match block for the new user.
+os.kill(int(Path("/run/sshd.pid").read_text()), signal.SIGHUP)
+ssh[-1] = agent + "@127.0.0.1"
+for attempt in range(20):
+    time.sleep(.1)
+    if run(ssh + ["id"], capture_output=True, timeout=4).returncode == 126:
+        break
+else:
+    raise AssertionError("Expected the new forced command after sshd reload")
+
+
+class DiscordSSH(DiscordRelay):
+    relay_secret = secret
+
+    async def test_real_ssh(self):
+        site = web.TCPSite(self.client.server.runner, "127.0.0.1", 9443, ssl_context=tls)
+        await site.start()
+
+        async def message(count):
+            async with asyncio.timeout(8):
+                while len(self.messages) < count:
+                    await asyncio.sleep(.02)
+            self.message = self.messages[next(reversed(self.messages))]
+            self.assertIn(agent + " → root", self.message["content"])
+            self.assertNotIn(secret, self.message["content"])
+
+        for count, button in enumerate((0, 1, None), 1):
+            task = asyncio.create_task(asyncio.to_thread(
+                run, ssh+["sudo id"], capture_output=True, timeout=12))
+            try:
+                await message(count)
+            except TimeoutError:
+                result = await task
+                print("Missing prompt", count, result.returncode, result.stderr[:120])
+                raise
+            if button is not None:
+                self.assertEqual((await self.interact(self.click(button))).status, 200)
+            result = await task
+            self.assertEqual(result.returncode, 0 if button == 0 else 126)
+            self.assertEqual(b"uid=0(root)" in result.stdout, button == 0)
+
+        (base/"max_window_minutes").write_text("15")
+        proc = await asyncio.create_subprocess_exec(*ssh, "maintenance", stdin=sp.PIPE, stdout=sp.PIPE)
+        proc.stdin.write(b"sudo whoami\nsudo whoami\n")
+        await message(4)
+        self.assertEqual((await self.interact(self.click(2))).status, 200)
+        await message(5)
+        for _ in range(2):
+            self.assertEqual(await asyncio.wait_for(proc.stdout.readline(), 6), b"root\n")
+        self.assertEqual((await self.interact(self.click(0))).status, 200)
+        output, _ = await asyncio.wait_for(proc.communicate(b"sudo id\n"), 6)
+        self.assertEqual((proc.returncode, output), (126, b""))
+        audit = (state/"audit.jsonl").read_text()
+        self.assertNotIn(secret, audit)
+        self.assertIn(ACTOR, audit)
+        for event in ("approve", "deny", "expired", "quarter", "window-use", "stop"):
+            self.assertIn(f'"event": "{event}"', audit)
+
+
+suite = unittest.TestSuite([DiscordSSH("test_real_ssh")])
+if not unittest.TextTestRunner().run(suite).wasSuccessful():
+    raise SystemExit(1)
+run(["sh", str(base/"remove.sh")], check=True)
+assert not base.exists() and not state.exists() and config.read_bytes() == before
+assert run(["getent", "passwd", agent]).returncode != 0
+print("PASS Discord SSH approval, denial, timeout, window, revocation and rollback", agent)

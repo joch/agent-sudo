@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 from settings import validate, connection_context, window_limit
 validate(*(Path(k).read_text() for k in ("host", "admin", "endpoint", "actor")),
-         agent_user=Path("agent_user").read_text())
+         agent_user=Path("agent_user").read_text(), provider=Path("provider").read_text())
 minutes = Path("max_window_minutes").read_text()
 if window_limit(int(minutes)) != minutes:
     sys.exit("Invalid window limit")
@@ -77,7 +77,7 @@ install -m 700 remove.sh "$base/"
 install -m 644 agent_user "$base/"
 trap 'sh "$base/remove.sh"' EXIT
 trap 'exit 1' INT TERM HUP
-install -m 644 decisions.py privacy.py host endpoint actor max_window_minutes "$base/"
+install -m 644 decisions.py privacy.py host endpoint actor provider max_window_minutes "$base/"
 install -m 755 force dispatch.py "$base/"
 install -m 600 match "$base/"
 useradd -r -U -M -d "$state" -s /usr/sbin/nologin agent-review
@@ -95,9 +95,14 @@ import getpass, os, pwd, re, sys, warnings
 from pathlib import Path
 warnings.simplefilter("error", getpass.GetPassWarning)
 endpoint = re.escape(Path("endpoint").read_text())
-value = getpass.getpass("Paste dedicated Eldstad webhook URL (hidden): ").strip()
-if not re.fullmatch(r"https://" + endpoint + r"/api/hooks/incoming/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/[A-Za-z0-9_-]{43}",value):
-    sys.exit("Unexpected webhook origin or format")
+if Path("provider").read_text() == "discord":
+    value = getpass.getpass("Paste dedicated Discord relay secret (hidden): ").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        sys.exit("Unexpected relay secret format")
+else:
+    value = getpass.getpass("Paste dedicated Eldstad webhook URL (hidden): ").strip()
+    if not re.fullmatch(r"https://" + endpoint + r"/api/hooks/incoming/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/[A-Za-z0-9_-]{43}",value):
+        sys.exit("Unexpected webhook origin or format")
 with open("/var/lib/agent-sudo/webhook","x") as f:
     f.write(value)
     os.fchown(f.fileno(), pwd.getpwnam("agent-review").pw_uid, -1)
