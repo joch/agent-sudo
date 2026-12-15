@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="800" height="1140" viewBox="0 0 800 1140" role="img" aria-labelledby="title desc">
   <title id="title">How one sudo id request gets approved</title>
-  <desc id="desc">OpenSSH forces the agent through a root dispatcher and an unprivileged reviewer. The reviewer posts to Eldstad and polls until the designated human approves. The host checks and uses the approval once. Eldstad retains the decision.</desc>
+  <desc id="desc">OpenSSH forces the agent through a root dispatcher and an unprivileged reviewer. The reviewer posts to the provider and polls until the designated human approves. The host checks and uses the approval once. The provider retains the decision.</desc>
   <rect x="0" y="0" width="800" height="1140" rx="18" fill="#f6f8fc"/>
   <text x="28" y="44" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="700" fill="#142c47">One command, one approval</text>
   <text x="28" y="75" text-anchor="start" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="400" fill="#486079">The SSH channel stays open while the host waits for your decision.</text>
@@ -13,8 +13,8 @@
   <text x="290" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">OpenSSH + sudo</text>
   <path d="M290 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
   <rect x="428" y="100" width="164" height="68" rx="12" fill="#06695d"/>
-  <text x="510" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Eldstad</text>
-  <text x="510" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">Private channel</text>
+  <text x="510" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Provider</text>
+  <text x="510" y="152" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="400" fill="#ffffff">Eldstad or relay</text>
   <path d="M510 168V1004" stroke="#b7c8db" stroke-width="2" stroke-dasharray="5 6"/>
   <rect x="627" y="100" width="164" height="68" rx="12" fill="#142c47"/>
   <text x="709" y="128" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="700" fill="#ffffff">Approver</text>
@@ -33,7 +33,7 @@
   <text x="400" y="393" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">POST request</text>
   <path d="M290 403H510m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
   <rect x="338" y="420" width="344" height="66" rx="12" fill="#ffedc5"/>
-  <text x="510" y="446" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#835108">Eldstad stores “pending”</text>
+  <text x="510" y="446" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#835108">Provider stores “pending”</text>
   <text x="510" y="471" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Request ID + two-minute deadline</text>
   <text x="609" y="522" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">Show request</text>
   <path d="M510 532H709m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
@@ -47,7 +47,7 @@
   <text x="609" y="656" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Tap Approve once</text>
   <path d="M709 666H510m9 -6l-9 6l9 6" fill="none" stroke="#06695d" stroke-width="2.6" stroke-linejoin="round"/>
   <rect x="317" y="684" width="386" height="66" rx="12" fill="#d7f3e9"/>
-  <text x="510" y="710" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#06695d">Eldstad stores “resolved”</text>
+  <text x="510" y="710" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#06695d">Provider stores “resolved”</text>
   <text x="510" y="735" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Choice + approver ID + decision time</text>
   <text x="400" y="787" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#2056b3">Next GET</text>
   <path d="M290 797H510m-9 -6l9 6l-9 6" fill="none" stroke="#2056b3" stroke-width="2.6" stroke-linejoin="round"/>
@@ -55,7 +55,7 @@
   <path d="M510 842H290m9 -6l-9 6l9 6" fill="none" stroke="#06695d" stroke-width="2.6" stroke-linejoin="round"/>
   <rect x="526" y="770" width="260" height="78" rx="12" fill="#f6f8fc"/>
   <text x="656" y="798" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">Polling leaves the</text>
-  <text x="656" y="824" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">decision in Eldstad.</text>
+  <text x="656" y="824" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#06695d">decision intact.</text>
   <rect x="101" y="865" width="378" height="66" rx="12" fill="#e2edff"/>
   <text x="290" y="891" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" fill="#2056b3">Host checks the approval</text>
   <text x="290" y="916" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="400" fill="#142c47">Runs id once as root and logs the exit.</text>

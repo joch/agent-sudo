@@ -24,7 +24,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(BASE))
 from privacy import reject_sensitive, safe_label
 
+AGENT = (BASE/"agent_user").read_text()
 ACTOR = (BASE/"actor").read_text()
+PROVIDER = (BASE/"provider").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
 TTL = 120
 WINDOWS = {"quarter": 900, "hour": 3600}
@@ -138,7 +140,7 @@ def review(sock, host, session, batch):
     os.setuid(account.pw_uid)
     os.chdir(STATE)
     from decisions import Decision, now
-    route = dict(endpoint=ORIGIN)
+    route = dict(endpoint=ORIGIN, provider=PROVIDER)
     window = None
 
     def audit(event, decision):
@@ -172,7 +174,7 @@ def review(sock, host, session, batch):
             offered = choices(batch)
             notice = ("Timed access grants unrestricted root in this SSH channel. "
                       "Later command arguments are logged locally.\n" if len(offered) > 2 else "")
-            prompt = (f"**{host}** · codex-agent → root (uid 0)\n{notice}"
+            prompt = (f"**{host}** · {AGENT} → root (uid 0)\n{notice}"
                       f"{fence}\n{body}\n{fence}")
             approval = Decision(ACTOR, "Sudo request", prompt, offered, TTL, **route)
             grant = approval.key
@@ -197,7 +199,7 @@ def review(sock, host, session, batch):
                     if choice in WINDOWS:
                         duration = WINDOWS[choice]
                         window = Decision(ACTOR, "Maintenance window",
-                                          f"{host} · codex-agent → root · session {session}\n"
+                                          f"{host} · {AGENT} → root · session {session}\n"
                                           "End to block the next command. Flags are logged on next use.",
                                           STOP, duration, until=approval.decided_at + duration,
                                           **route)
@@ -225,8 +227,8 @@ def review(sock, host, session, batch):
 
 def main():
     if (len(sys.argv) != 1 or os.getuid() != 0 or os.geteuid() != 0
-            or os.environ.get("SUDO_USER") != "codex-agent"
-            or os.environ.get("SUDO_UID") != str(pwd.getpwnam("codex-agent").pw_uid)):
+            or os.environ.get("SUDO_USER") != AGENT
+            or os.environ.get("SUDO_UID") != str(pwd.getpwnam(AGENT).pw_uid)):
         return 126
     os.environ.clear()
     os.umask(0o077)
@@ -270,7 +272,7 @@ def main():
             envelope = invocation.bytes + packet
             fields = dict(host=host, session=session, invocation=str(invocation),
                           sha256=hashlib.sha256(packet).hexdigest(), actor=ACTOR,
-                          caller="codex-agent", target_uid=0, program=safe_label(path))
+                          caller=AGENT, target_uid=0, program=safe_label(path))
             ledger("submitted", **fields)
             parent.sendall(envelope)
             response = parent.recv(REPLY.size + 1)

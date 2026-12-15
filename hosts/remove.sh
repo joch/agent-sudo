@@ -4,13 +4,27 @@ set -eu
 umask 077
 base=/usr/local/lib/agent-sudo
 state=/var/lib/agent-sudo
-home=/var/lib/codex-agent
+home=/var/lib/agent-sudo-user
 rule=/etc/sudoers.d/agent-sudo
 config=/etc/ssh/sshd_config
 [ "$(id -u)" = 0 ] && [ -f "$base/remove.sh" ] || exit 1
 rm -f "$base/authorized_keys" "$rule"
 visudo -c >/dev/null
-for name in codex-agent agent-review; do
+agent=$(cat "$base/agent_user")
+# Never delete a replacement account or an account whose useradd failed.
+verify_account() {
+    if getent passwd "$1" >/dev/null; then
+        getent passwd "$1" | cmp - "$base/$2.passwd" || {
+            echo "Account identity changed or unconfirmed: $1. Check manually." >&2
+            exit 1
+        }
+    else
+        [ "$?" = 2 ] || exit 1
+    fi
+}
+verify_account "$agent" agent
+verify_account agent-review reviewer
+for name in "$agent" agent-review; do
     if getent passwd "$name" >/dev/null && pgrep -u "$name" >/dev/null; then
         sleep 2
         if pgrep -u "$name" >/dev/null; then
@@ -42,11 +56,12 @@ if [ -d "$state" ]; then
         echo "Audit retained in $archive/data"
     fi
 fi
-for name in codex-agent agent-review; do
+for name in "$agent" agent-review; do
     if getent passwd "$name" >/dev/null; then userdel "$name"; fi
 done
 if [ -d "$home" ]; then rmdir "$home"; fi
+rm -f "$base/agent_user" "$base/provider" "$base/agent.passwd" "$base/reviewer.passwd"
 rm -f "$base/dispatch.py" "$base/decisions.py" "$base/host" "$base/endpoint" "$base/actor" "$base/force" "$base/remove.sh" \
       "$base/privacy.py" "$base/max_window_minutes" "$base/before" "$base/candidate" "$base/match"
 rmdir "$base"
-echo 'Local agent-sudo removed. Retire only unused webhooks.'
+echo 'Local agent-sudo removed. Retire only unused provider credentials.'

@@ -11,12 +11,30 @@ class Settings(unittest.TestCase):
                            endpoint="chat.example.org:8443", actor=str(uuid4()))
 
     def test_roundtrip(self):
-        self.assertEqual(validate(**self.config), self.config)
+        self.assertEqual(validate(**self.config), dict(self.config, agent_user="agent", provider="eldstad"))
+
+    def test_provider_binding(self):
+        discord = dict(self.config, provider="discord", actor="123456789012345678")
+        self.assertEqual(validate(**discord)["provider"], "discord")
+        for actor in ("", "user", self.config["actor"], "01", str(2**64)):
+            with self.assertRaises(ValueError):
+                validate(**dict(discord, actor=actor))
+        for provider in ("unknown", "eldstad"):
+            with self.assertRaises(ValueError):
+                validate(**dict(discord, provider=provider))
+
+    def test_agent_user(self):
+        for name in ("agent", "codex-agent", "build_2", "x"*32):
+            self.assertEqual(validate(**self.config, agent_user=name)["agent_user"], name)
+        for name in ("", "operator", "root", "agent-review", "agent-sudo", "all", "ALL",
+                     "123", "-o", "a,b", "a\n", "a/b", "a*", "a b", "a%u", "x"*33):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                validate(**self.config, agent_user=name)
 
     def test_reject_ambiguous_values(self):
         cases = {
             "host": ["ALL", "all", "node\nother", "-n", "node ::", "*.example.org"],
-            "admin": ["agent-review", "codex-agent", "-oProxy", "user@other"],
+            "admin": ["agent-review", "agent", "-oProxy", "user@other"],
             "endpoint": ["https://chat.example.org", "user@chat", "chat:0", "chat:65536",
                          "chat/path", "chat#fragment", "chat:443?query", "chat..example"],
             "actor": ["", "me", "00000000-0000-0000-0000-000000000000"],
@@ -65,7 +83,7 @@ class Settings(unittest.TestCase):
                 "--eldstad", "chat.example.org", "--actor", self.config["actor"],
                 "--public-key", "example.pub", "--confirm-isolation"]
         for limit in (0, 15, 60):
-            flags = ["--max-window-minutes", str(limit)] if limit else []
+            flags = ["--max-window-minutes", str(limit), "--agent-user", "codex-agent"] if limit else []
             with self.subTest(limit=limit), patch.object(sys, "argv", args + flags), \
                     patch.object(sys.stdin, "isatty", return_value=True), \
                     patch.object(Path, "read_text", return_value="public"), \
@@ -73,5 +91,6 @@ class Settings(unittest.TestCase):
                     patch.object(bootstrap.sp, "call", return_value=0) as ssh:
                 self.assertEqual(bootstrap.main(), 0)
                 self.assertEqual(bundle.call_args.args[-1], limit)
+                self.assertEqual(bundle.call_args.kwargs["agent_user"], "codex-agent" if limit else "agent")
                 self.assertEqual(ssh.call_args.args[0][-2], "operator@node-1")
                 self.assertTrue(ssh.call_args.args[0][-1].endswith(' "$SSH_CONNECTION"'))

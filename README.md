@@ -4,7 +4,7 @@ Human approval and an audit trail for AI agents running sudo commands over SSH.
 
 When an agent requests root access, the original SSH connection waits.
 Review the host, target user, executable, arguments and reason in a private
-[Eldstad](https://eldstad.cloud/) channel on desktop or mobile. Choose
+[Eldstad](https://eldstad.cloud/) or [Discord](docs/discord.md) channel on desktop or mobile. Choose
 **Approve once** or **Deny**. Unanswered requests expire after two minutes.
 New installations require a decision for each command. A host administrator
 can enable unrestricted root windows for 15 minutes, or for 15 minutes and
@@ -17,26 +17,40 @@ and retention rules](SECURITY.md) before installation.
 
 This is an experimental tool for a dedicated SSH account. Human admins
 keep their existing login and sudo flow. Any SSH client can use the
-restricted account named `codex-agent`.
+restricted account. New installations default to `agent`. Use
+`--agent-user codex-agent` to keep the previous name or choose another
+dedicated account. Existing hosts keep their installed name and provider.
 
 > **A single approval can grant lasting root access.** Inspect arguments,
 > programs and inputs before you approve. A maintenance window allows
 > arbitrary further commands on that channel. Read [Security](SECURITY.md)
 > before installing.
 
+## Choose an approval provider
+
+| Provider | Installer option | Where the decision lives |
+| --- | --- | --- |
+| Eldstad | `--eldstad chat.example.org` | Eldstad stores the decision and serves it to the host. |
+| Discord | `--discord-relay approvals.example.org` | A [separate relay](docs/discord.md) verifies signed button clicks and holds decisions in memory. |
+
+Select one provider per installation. Both use the same host policy,
+deadlines, audit records and SSH channel. Discord requires an application
+with a public HTTPS interaction endpoint on the relay. The target host
+only makes outbound HTTPS requests. There is no automatic failover.
+
 ## Architecture
 
 **The host uses standard OpenSSH and sudo.** There is no sudo plugin,
 background agent-sudo service or inbound approval endpoint.
 
-![The host posts a request to Eldstad and polls while SSH waits. The approver taps Approve once. Eldstad saves the decision. The next poll returns it and the host runs id once.](docs/architecture.svg)
+![The host posts a request to the chosen provider and polls while SSH waits. The approver taps Approve once. The provider saves the decision. The next poll returns it and the host runs id once.](docs/architecture.svg)
 
 ### What runs on the host?
 
-OpenSSH applies `ForceCommand` to `codex-agent`. The [entry script](hosts/force)
+OpenSSH applies `ForceCommand` to the configured account. The [entry script](hosts/force)
 passes the requested command as data over standard input. The account’s
 `sudoers` rule permits just this passwordless invocation of the dispatcher
-with no arguments:
+with no arguments. The script runs the following command.
 
 ```sh
 /usr/bin/sudo -n -- /usr/local/lib/agent-sudo/dispatch.py
@@ -48,16 +62,17 @@ Each SSH channel gets two Python processes connected by a private Unix socket.
   resolves the executable and binds the command, arguments and reason to a
   fresh invocation. It waits for authorization before running the command.
 - The **reviewer** drops privileges to `agent-review` before using the
-  [Eldstad client](decisions.py). It posts the request and polls over
+  [decision client](decisions.py). It posts the request and polls over
   outbound HTTPS. Both processes exit when the session finishes.
 
 ### What happens when you tap Approve once?
 
-1. Eldstad stores a `pending` request. The reviewer polls about once a
+1. The provider stores a `pending` request. The reviewer polls about once a
    second while the original SSH client waits.
-2. Eldstad authenticates the approver and saves the choice, actor ID and
+2. The provider verifies the approver and saves the choice, actor ID and
    decision time. The request becomes `resolved`. **Reading the decision
-   leaves it in Eldstad.** A repeated read returns the same choice.
+   leaves it stored.** A repeated read returns the same choice while the
+   record is available.
 3. The reviewer checks the request, message, approver, choice and expiry.
    The dispatcher checks the invocation digest, deadline, host policy and
    executable identity. A one-time approval applies only to that invocation.
@@ -67,7 +82,7 @@ Each SSH channel gets two Python processes connected by a private Unix socket.
    blocks execution.
 
 An optional [maintenance window](#maintenance) applies only to the
-original maintenance channel. The reviewer checks Eldstad before each
+original maintenance channel. The reviewer checks the provider before each
 later command. **End window** blocks further use at the next check.
 It cannot stop a command already authorized.
 
@@ -84,7 +99,7 @@ request leave different records.
 | Denied | `deny` → `finished` | 0 |
 | Timed out | `expired` → `finished` | 0 |
 
-The journal contains metadata. Keep the Eldstad message for the arguments
+The journal contains metadata. Keep the channel message for the arguments
 of each individually presented request. Later commands under a window have
 no individual message. Their argument vectors are in the protected host
 ledger at `/var/log/agent-sudo/operations.jsonl`. A submitted request or a
@@ -101,11 +116,15 @@ Never run the container's test.py on a real host.
 
 ```sh
 python3 -m unittest -v test_settings test_privacy test_decisions
+# Optional relay tests in an isolated virtual environment
+python3 -m pip install -r requirements-discord.txt
+python3 -m unittest -v test_discord_relay
 sh hosts/test.sh ubuntu:24.04
 sh hosts/test.sh debian:13-slim
 ```
 
-Look for `PASS lab-node`. Tests exercise installation and rollback,
+Look for `PASS lab-node` and `PASS Discord SSH`. The lab reinstalls with a
+custom username and exercises the relay using signed local interactions. Tests exercise installation and rollback,
 wrong keys, host and actor mismatches, replay, denial, timeout, window
 reuse, revocation, expiry, audit retention and service failure.
 
@@ -131,7 +150,9 @@ attestation. It cannot inspect or isolate your worker for you.
    The installer checks the setup connection and loopback with `sshd -T`
    and requires `UseDNS no`. Review custom Match blocks and broad sudo
    grants independently. Other network routes are outside these checks.
-2. Use an Eldstad deployment with incoming integrations and message
+2. For Discord, follow the [relay setup](docs/discord.md) and use its
+   installer example after preparing the key. For Eldstad, use a deployment
+   with incoming integrations and message
    decisions enabled (v0.1.84 contract). Create a private channel, limit
    membership, enable all-message notifications and create one incoming
    webhook per host. Obtain the intended approver's immutable Eldstad user
@@ -141,7 +162,7 @@ attestation. It cannot inspect or isolate your worker for you.
    and check its fingerprint independently. Replace the sample
    values below. The first argument must match the server's literal
    `hostname` output. Use a lowercase DNS name beginning with a letter.
-   The Eldstad value is the exact HTTPS host with optional port.
+   The provider value is the exact HTTPS host with optional port.
 
 ```sh
 # On the isolated worker
@@ -153,20 +174,28 @@ python3 hosts/bootstrap.py node1 --confirm-isolation --address node1.example.org
   --eldstad chat.example.org --actor "$ELDSTAD_USER_ID"
 ```
 
-Enter the admin sudo password and paste the webhook URL only at the
-appropriate hidden prompts. The installer creates locked codex-agent and
-agent-review accounts, validates SSH and sudo settings, reloads SSH and
+The agent username must start with a lowercase ASCII letter, contain only
+lowercase letters, digits, hyphens or underscores and fit in 32 characters.
+Use a fresh name distinct from the administrator and `agent-review`.
+Existing users and groups are never adopted. To change the installed
+name or provider, use [removal](#remove) and reinstall from the independent
+admin session. Keep the old setup available for recovery until tested.
+
+Enter the admin sudo password and paste the webhook URL or relay secret
+only at the appropriate hidden prompts. The installer locks passwords for the
+selected account and `agent-review`, validates SSH and sudo settings, reloads SSH and
 activates the restricted public key last. It refuses an existing installation.
-The webhook credential stays on the server outside the checkout.
+The provider credential stays on the server outside the checkout.
 
 ## Verify the first request
 
 Check a fresh human login and sudo before closing the recovery session.
+Replace `agent` in the SSH examples if you chose a custom name.
 Load the dedicated key into your agent if passphrase protected.
 
 ```sh
 ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o ControlPath=none -i ~/.ssh/agent-node1 codex-agent@node1.example.org \
+  -o ControlPath=none -i ~/.ssh/agent-node1 agent@node1.example.org \
   "sudo --reason 'Check effective identity' id"
 ```
 
@@ -200,12 +229,12 @@ timed grants enabled and an operator who selects a window.
 ```sh
 printf '%s\n' "sudo --reason 'Check identities' id" 'sudo whoami' |
   ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-    -o ControlPath=none -i ~/.ssh/agent-node1 codex-agent@node1.example.org maintenance
+    -o ControlPath=none -i ~/.ssh/agent-node1 agent@node1.example.org maintenance
 ```
 
 Choose **Root for 15 min** or **Root for 1 hour** only when you trust the entire
 batch. Only the first command is displayed in advance. The host checks
-Eldstad before each further command. **End window** blocks subsequent use
+the provider before each further command. **End window** blocks subsequent use
 at the next check. A running command can continue. Closing the channel
 ends the grant. A nonzero command exit ends the batch. If you choose
 **Approve once**, the next line needs a fresh approval and is subject to
@@ -219,5 +248,5 @@ first. Close active channels and retry if needed. If SSH configuration has
 drifted, preserve unrelated edits, remove only the marked agent-sudo block,
 validate with `sshd -t`, reload SSH and retry. Verify admin login, agent
 refusal and `visudo -c`. Retain the protected audit archive under
-`/var/lib/agent-sudo-audit.*` and retire the webhook and key. Removal
+`/var/lib/agent-sudo-audit.*` and retire the provider credential and key. Removal
 preserves the root ledger separately in `/var/log/agent-sudo/`.
