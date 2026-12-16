@@ -39,17 +39,22 @@ Keep credentials, logs, private keys and real deployment settings out of Git.
 
 ## Privacy and rotation
 
-Live window reports are optional and specific to Eldstad. Normal decision
-requests use a bearer header. Reports use the incoming webhook instead,
-which carries its secret **in the URL path**. Before enabling reports,
+Live window reports are optional and specific to Eldstad. Decision requests
+and live cards use a bearer header. A card binds a fresh window request ID
+to the original message ID and recorded choice. Each command has a fresh
+event ID matching its local invocation. Event acknowledgments never authorize
+a command. The reviewer polls the window by its own request ID before reuse.
+
+Separate-message modes use the incoming webhook, which carries its secret
+**in the URL path**. Before enabling separate messages,
 exclude or redact the path at every proxy, access log and tracing system.
 The client pins the HTTPS origin and webhook ID for the session, refuses
 redirects and discards error bodies. Drain active sessions before changing
 the integration or channel membership.
 
-In `program` mode, chat recipients can see executable basenames, host,
-agent, target, session and invocation IDs and results. In `arguments`
-mode they can also see every screened argument at launch, including
+In `program` and `card-program` modes, chat recipients can see executable basenames, host,
+agent, target, results and correlation metadata. In `arguments`
+and `card-arguments` modes they can also see every screened argument at launch, including
 later commands that nobody reviewed individually. These messages can
 reach push notifications and backups. Never put secrets in command lines.
 Use the protected host ledger to investigate incomplete or spoofed chat

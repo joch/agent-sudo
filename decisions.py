@@ -44,7 +44,7 @@ def report(endpoint, hook_id, text, key):
         client.close()
 
 
-def call(method, payload, endpoint, provider="eldstad", hook_id=None):
+def call(method, payload, endpoint, provider="eldstad", hook_id=None, *, live=None, event=None):
     credential = Path("webhook").read_text().strip()
     if provider == "eldstad":
         url, hook, token = eldstad_hook(credential, endpoint, hook_id)
@@ -54,7 +54,11 @@ def call(method, payload, endpoint, provider="eldstad", hook_id=None):
         path, token = "/v1/decisions", credential
     else:
         raise ValueError("Invalid provider or credential")
-    if method != "POST":
+    if live or event:
+        if provider != "eldstad" or method != "POST" or not hook_id:
+            raise ValueError()
+        path += f"/{UUID(live)}/live" if live else f"/{UUID(event)}/events"
+    elif method != "POST":
         path += "/" + payload["requestId"]
     client = http.client.HTTPSConnection(url.hostname, url.port, timeout=3)
     try:
@@ -92,10 +96,24 @@ class Decision:
     def active(self):
         return now() < self.deadline and self.start <= time.time() < self.end
 
-    def read(self, method="GET"):
+    def open_live(self, parent, choice):
+        """Bind fresh stop controls to the exact message that granted this window."""
+        if not parent.message or self.key == parent.key:
+            raise ValueError()
+        self.message = parent.message
+        return self.read("POST", parent_id=parent.key, choice=choice)
+
+    def event(self, invocation, stage, text):
+        result = call("POST", dict(eventId=str(invocation), stage=stage, text=text),
+                      self.endpoint, self.provider, self.hook_id, event=self.key)
+        if result.get("ok") is not True:
+            raise ValueError()
+
+    def read(self, method="GET", *, parent_id=None, choice=None):
         if not self.active():
             raise TimeoutError()
-        result = call(method, self.payload, self.endpoint, self.provider, self.hook_id)
+        payload = dict(self.payload, parentChoiceId=choice) if parent_id else self.payload
+        result = call(method, payload, self.endpoint, self.provider, self.hook_id, live=parent_id)
         if not self.active():
             raise TimeoutError()
         if (result["requestId"] != self.key or

@@ -32,7 +32,8 @@ def validate(host, admin, endpoint, actor, *, agent_user="agent", provider="elds
 
 
 def report_mode(provider, mode):
-    if mode == "off" or (provider == "eldstad" and mode in ("program", "arguments")):
+    if mode == "off" or (provider == "eldstad" and mode in (
+            "program", "arguments", "card-program", "card-arguments")):
         return mode
     raise ValueError("Invalid Eldstad reporting mode or provider")
 

@@ -63,6 +63,42 @@ class WindowReports(unittest.TestCase):
         self.response.status = 200
         self.response.read.return_value = b'ok'
 
+    def test_live_card(self):
+        self.enterContext(patch.object(decisions, "now", return_value=10))
+        def decision():
+            return decisions.Decision("actor", "Window", "host", [("stop", "End", "danger")],
+                                      60, endpoint="chat.example.org", hook_id=self.hook)
+        parent, child = decision(), decision()
+        parent.message = str(uuid4())
+        def pending(message):
+            self.response.read.return_value = decisions.json.dumps(dict(
+                requestId=child.key, messageId=message, state="pending", actorId=None,
+                choiceId=None, decidedAt=None, expiresAt=child.payload["expiresAt"])).encode()
+        pending(str(uuid4()))
+        with self.assertRaises(ValueError):
+            child.open_live(parent, "quarter")
+        pending(parent.message)
+        self.assertIsNone(child.open_live(parent, "quarter"))
+        base = f"/api/integrations/{self.hook}/decisions"
+        method, path, body, headers = self.client.request.call_args.args
+        self.assertEqual((method, path), ("POST", f"{base}/{parent.key}/live"))
+        self.assertEqual(decisions.json.loads(body), dict(child.payload, parentChoiceId="quarter"))
+        self.assertEqual(headers["Authorization"], "Bearer " + self.secret)
+        self.assertIsNone(child.read())
+        self.assertEqual(self.client.request.call_args.args[:2], ("GET", f"{base}/{child.key}"))
+        event = uuid4()
+        self.response.read.return_value = b'{"ok":true}'
+        child.event(event, "start", "id")
+        method, path, body, headers = self.client.request.call_args.args
+        self.assertEqual((method, path), ("POST", f"{base}/{child.key}/events"))
+        self.assertEqual(decisions.json.loads(body), dict(eventId=str(event), stage="start", text="id"))
+        self.assertNotIn(self.secret, path + body)
+        self.response.read.return_value = b'{"ok":false}'
+        with self.assertRaises(ValueError):
+            child.event(event, "exit", "Exit 0")
+        child.cancel()
+        self.assertEqual(self.client.request.call_args.args[:2], ("DELETE", f"{base}/{child.key}"))
+
     def test_delivery(self):
         key = str(uuid4()) + '-start'
         decisions.report('chat.example.org', self.hook, 'Started', key)

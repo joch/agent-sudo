@@ -49,7 +49,7 @@ def main():
     parser.add_argument("--public-key", type=Path, required=True, help="Dedicated Ed25519 .pub file")
     parser.add_argument("--max-window-minutes", choices=(0, 15, 60), type=int, default=0,
                         help="Largest unrestricted root window (default 0). Enabling windows stores subsequent argv in a root-only file.")
-    parser.add_argument("--eldstad-reports", choices=("off", "program", "arguments"), default="off",
+    parser.add_argument("--eldstad-reports", choices=("off", "program", "arguments", "card-program", "card-arguments"), default="off",
                         help="Post live timed-window events to Eldstad. Redact webhook paths in access logs.")
     parser.add_argument("--confirm-isolation", action="store_true", required=True,
                         help="I verified the worker cannot use admin credentials, privileged "
@@ -71,8 +71,10 @@ def main():
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if args.eldstad_reports != "off":
-        print(f"Eldstad will receive window reports ({args.eldstad_reports}). "
-              "Protect the webhook secret in URL paths and notification previews.", file=sys.stderr)
+        warning = ("Requires live cards. Timed grants fail closed on older servers."
+                   if args.eldstad_reports.startswith("card-") else
+                   "Protect the webhook secret in URL paths and notification previews.")
+        print(f"Eldstad will receive window reports ({args.eldstad_reports}). {warning}", file=sys.stderr)
     if args.max_window_minutes:
         print("Timed grants allow unrestricted root. Subsequent arguments are retained "
               "in the root-only operations log. Never include secrets.", file=sys.stderr)

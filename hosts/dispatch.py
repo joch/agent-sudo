@@ -30,6 +30,8 @@ ACTOR = (BASE/"actor").read_text()
 PROVIDER = (BASE/"provider").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
 REPORTS = report_mode(PROVIDER, (BASE/"eldstad_reports").read_text().strip())
+CARD = REPORTS.startswith("card-")
+ARGUMENTS = REPORTS in ("arguments", "card-arguments")
 TTL = 120
 WINDOWS = {"quarter": 900, "hour": 3600}
 CHOICES = [("approve", "Approve once", "primary"), ("deny", "Deny", "danger"),
@@ -194,16 +196,27 @@ def review(sock, host, session, batch):
                 label = f"Exit {status}" if status >= 0 else f"Signal {-status}"
             else:
                 raise ValueError()
-            text = f"{label} · {program} · {host} · {AGENT} → root"
-            if status == STARTED and REPORTS == "arguments":
-                # Slack-compatible plain text still decodes HTML entities.
-                text += "\nargv " + json.dumps(command["argv"]).replace("&", "&amp;")
-            text += f"\nApproved window · session {session} · invocation {invocation}"
+            if CARD:
+                if stage == "start":
+                    text = shlex.join(command["argv"]) if ARGUMENTS else program
+                    if len(text) > 2000:  # Quoting can expand beyond the event limit.
+                        text = json.dumps(command["argv"])  # Packet is bounded to 1700 bytes.
+                else:
+                    text = label if stage == "exit" else f"{label} · {program}"
+            else:
+                text = f"{label} · {program} · {host} · {AGENT} → root"
+                if status == STARTED and ARGUMENTS:
+                    # Slack-compatible plain text still decodes HTML entities.
+                    text += "\nargv " + json.dumps(command["argv"]).replace("&", "&amp;")
+                text += f"\nApproved window · session {session} · invocation {invocation}"
             previous = signal.signal(signal.SIGALRM, report_timeout)
             try:
                 signal.alarm(8)
                 try:
-                    report(ORIGIN, hook_id, text, f"{invocation}:{stage}")
+                    if CARD:
+                        window.event(invocation, stage, text)
+                    else:
+                        report(ORIGIN, hook_id, text, f"{invocation}:{stage}")
                 finally:
                     signal.alarm(0)
             except Exception:
@@ -238,8 +251,8 @@ def review(sock, host, session, batch):
             notice = ("Timed access grants unrestricted root in this SSH channel. "
                       "Later command arguments are logged locally.\n" if len(offered) > 2 else "")
             if len(offered) > 2 and REPORTS != "off":
-                detail = "program and arguments" if REPORTS == "arguments" else "program"
-                notice += f"Eldstad will show each {detail} and exit status.\n"
+                detail = "program and arguments" if ARGUMENTS else "program"
+                notice += f"Eldstad will show the {detail} and exit status for each command.\n"
             prompt = (f"**{host}** · {AGENT} → root (uid 0)\n{notice}"
                       f"{fence}\n{body}\n{fence}")
             approval = Decision(ACTOR, "Sudo request", prompt, offered, TTL, **route)
@@ -264,20 +277,22 @@ def review(sock, host, session, batch):
                     source = choice
                     if choice in WINDOWS:
                         duration = WINDOWS[choice]
-                        window = Decision(ACTOR, "Maintenance window",
-                                          f"{host} · {AGENT} → root · session {session}\n"
-                                          "End to block the next command. Flags are logged on next use.",
-                                          STOP, duration, until=approval.decided_at + duration,
-                                          **route)
+                        controls = "End to block the next command. Flags are logged on next use."
+                        if not CARD:
+                            controls = f"{host} · {AGENT} → root · session {session}\n" + controls
+                        window = Decision(ACTOR, "Maintenance window", controls, STOP, duration,
+                                          until=approval.decided_at + duration, **route)
                         audit("opening", window)
-                        if window.read("POST") is not None:
+                        initial = (window.open_live(approval, choice) if CARD
+                                   else window.read("POST"))
+                        if initial is not None:
                             return
                         audit("opened", window)
                     elif choice != "approve":
                         return
                 except Exception:
                     audit("error" if approval.active() else "expired", approval)
-                    approval.cancel()
+                    (window or approval).cancel()
                     raise
         if not approval.active() or (window and not window.active()):
             return
