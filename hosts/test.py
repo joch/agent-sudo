@@ -111,6 +111,10 @@ source.write_text(source.read_text()
 seen = []
 records = {}
 offers = []
+reports = []
+reject_reports = False
+report_done = threading.Event()
+release = Path("/fixture/started")
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -118,6 +122,23 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if self.command == "POST" and self.path == f"/api/hooks/incoming/{hook}/{secret}":
+            assert "Authorization" not in self.headers
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text = body["text"]
+            assert body == {"text": text, "mrkdwn": False} and secret not in text
+            invocation, stage = self.headers["Idempotency-Key"].split(":")
+            assert invocation in text and stage in ("start", "exit", "launch-error")
+            assert host in text and agent in text and "root" in text
+            reports.append(text)
+            if "fixture-block" in text and "Started" in text:
+                release.touch()  # The command cannot finish before its start is reported.
+            self.send_response(503 if reject_reports else 200)
+            self.end_headers()
+            self.wfile.write(b"unavailable" if reject_reports else b"ok")
+            if "Exit " in text:
+                report_done.set()
+            return
         assert self.headers["Authorization"] == "Bearer " + secret
         prefix = f"/api/integrations/{hook}/decisions"
         if self.command == "POST":
@@ -212,6 +233,12 @@ policy.write_text("invalid")
 batch(b"sudo id\n", 126)
 assert len(offers) == start + 2
 policy.write_text("15")
+reporting = base/"eldstad_reports"
+assert reporting.read_text().strip() == "off"
+choice = "quarter"
+batch(b"sudo true\n", 0)
+assert not reports
+reporting.write_text("program")
 choice = "hour"
 batch(b"sudo id\n", 126)
 assert offers[-1] == ["approve", "deny", "quarter"]
@@ -241,7 +268,26 @@ def start_window():
     return shell
 
 
+assert not reports  # No reports for one-off commands, even with reporting enabled.
 choice = "quarter"
+blocked = Path("/usr/bin/fixture-block")
+blocked.write_text("""#!/bin/sh
+for i in $(seq 1 50); do
+    if test -f /fixture/started; then echo output-marker; exit 0; fi
+    sleep 0.1
+done
+exit 2
+""")
+blocked.chmod(0o755)
+batch(b"sudo --reason reason-marker fixture-block argument-marker\n", 0, b"output-marker\n")
+assert len(reports) == 2 and "Started" in reports[0] and "Exit 0" in reports[1]
+batch(b"sudo fixture-unlaunchable\n", 126)
+assert len(reports) == 3 and "Launch failed" in reports[-1]
+reject_reports = True
+batch(b"sudo false\n", 1)
+reject_reports = False
+assert "Started" in reports[-2] and "Exit 1" in reports[-1]
+assert '"event": "report-error"' in (state/"audit.jsonl").read_text()
 shell = start_window()
 choice = "timeout"  # stop control stays pending
 shell.stdin.write(b"sudo printf audit-fixture\n")
@@ -260,9 +306,19 @@ shell = start_window()
 time.sleep(3.2)
 out, _ = shell.communicate(b"sudo id\n", timeout=10)
 assert shell.returncode != 0 and not out
+reporting.write_text("arguments")
+choice = "quarter"
+shell = start_window()
+choice = "timeout"
+out, _ = shell.communicate(b"sudo --reason reason-marker printf 'two words &lt;'\n", timeout=10)
+assert shell.returncode == 0 and out == b"two words &lt;"
+assert '["/usr/bin/printf", "two words &amp;lt;"]' in reports[-2]
+assert "two words" not in reports[-1]
 policy.write_text("60")
 choice = "hour"
+report_done.clear()
 shell = start_window()
+assert report_done.wait(5)
 assert offers[-1] == ["approve", "deny", "quarter", "hour"]
 server.shutdown()
 server.server_close()
@@ -276,8 +332,18 @@ events = [json.loads(row) for row in ledger.read_text().splitlines()]
 review = [json.loads(row) for row in log.splitlines()]
 assert secret not in ledger.read_text() and "Check identity" not in ledger.read_text()
 attempts = {e["invocation"]: e for e in events if e["event"] == "attempt"}
-assert len(attempts) == 10, [(e["program"],e["event"]) for e in events]
+assert len(attempts) == 16, [(e["program"],e["event"]) for e in events]
+assert all(marker not in text for text in reports for marker in
+           ("reason-marker", "argument-marker", "output-marker", "audit-fixture", "uid=0"))
+expected_reports = []
 for invocation, attempt in attempts.items():
+    if attempt["source"] != "approve" and attempt["program"] != "true":
+        result = next(e for e in events if e["invocation"] == invocation
+                      and e["event"] in ("launch-error", "exit"))
+        stages = ["Launch failed"] if result["event"] == "launch-error" else [
+            "Started", f"Exit {result['code']}"]
+        expected_reports.extend((invocation, attempt["session"], attempt["program"], stage)
+                                for stage in stages)
     matching = [e for e in review if e["invocation"] == invocation and e["event"] == attempt["source"]]
     assert len(matching) == 1 and matching[0]["sha256"] == attempt["sha256"]
     assert attempt["caller"] == agent
@@ -286,11 +352,16 @@ for invocation, attempt in attempts.items():
     assert attempt["session"] == matching[0]["session"]
     assert attempt["executable"].startswith("/")
     if attempt["source"] == "window-use":
-        assert attempt["argv"] in (["/usr/bin/whoami"], ["/usr/bin/printf", "audit-fixture"])
+        assert attempt["argv"] in (["/usr/bin/whoami"], ["/usr/bin/printf", "audit-fixture"],
+                                  ["/usr/bin/printf", "two words &lt;"])
         assert any(e["request"] == attempt["grant"] and e["source"] == "quarter"
                    for e in attempts.values())
     else:
         assert "argv" not in attempt
+assert len(reports) == len(expected_reports)
+for text, expected in zip(reports, expected_reports):
+    assert all(field in text for field in expected)
+print("PASS live Eldstad reports, correlation, privacy, failure isolation")
 for event in review:
     if event["event"] in ("deny","expired","stop","error"):
         assert event["invocation"] not in attempts

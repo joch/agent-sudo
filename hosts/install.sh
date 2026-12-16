@@ -15,9 +15,10 @@ context=$(/usr/bin/python3 -I - "$1" <<'PYSET'
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
-from settings import validate, connection_context, window_limit
+from settings import validate, connection_context, window_limit, report_mode
 validate(*(Path(k).read_text() for k in ("host", "admin", "endpoint", "actor")),
          agent_user=Path("agent_user").read_text(), provider=Path("provider").read_text())
+report_mode(Path("provider").read_text(), Path("eldstad_reports").read_text())
 minutes = Path("max_window_minutes").read_text()
 if window_limit(int(minutes)) != minutes:
     sys.exit("Invalid window limit")
@@ -77,7 +78,7 @@ install -m 700 remove.sh "$base/"
 install -m 644 agent_user "$base/"
 trap 'sh "$base/remove.sh"' EXIT
 trap 'exit 1' INT TERM HUP
-install -m 644 decisions.py privacy.py host endpoint actor provider max_window_minutes "$base/"
+install -m 644 decisions.py settings.py privacy.py host endpoint actor provider max_window_minutes eldstad_reports "$base/"
 install -m 755 force dispatch.py "$base/"
 install -m 600 match "$base/"
 useradd -r -U -M -d "$state" -s /usr/sbin/nologin agent-review

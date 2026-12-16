@@ -62,6 +62,6 @@ done
 if [ -d "$home" ]; then rmdir "$home"; fi
 rm -f "$base/agent_user" "$base/provider" "$base/agent.passwd" "$base/reviewer.passwd"
 rm -f "$base/dispatch.py" "$base/decisions.py" "$base/host" "$base/endpoint" "$base/actor" "$base/force" "$base/remove.sh" \
-      "$base/privacy.py" "$base/max_window_minutes" "$base/before" "$base/candidate" "$base/match"
+      "$base/eldstad_reports" "$base/settings.py" "$base/privacy.py" "$base/max_window_minutes" "$base/before" "$base/candidate" "$base/match"
 rmdir "$base"
 echo 'Local agent-sudo removed. Retire only unused provider credentials.'

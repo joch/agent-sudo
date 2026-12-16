@@ -109,11 +109,52 @@ request leave different records.
 | Timed out | `expired` → `finished` | 0 |
 
 The journal contains metadata. Keep the channel message for the arguments
-of each individually presented request. Later commands under a window have
-no individual message. Their argument vectors are in the protected host
+of each individually presented request. By default, later commands under
+a window have no individual message. Their argument vectors are in the protected host
 ledger at `/var/log/agent-sudo/operations.jsonl`. A submitted request or a
 launch attempt alone cannot establish that the command ran. See
 [how to interpret incomplete records](SECURITY.md).
+
+### Live maintenance reports in Eldstad
+
+To follow a batch in the same private channel, add
+`--max-window-minutes 15 --eldstad-reports program` to the Eldstad install
+command. **First check that the entire incoming webhook path is redacted
+in access logs and traces** because it contains the webhook secret.
+See [Privacy and rotation](SECURITY.md#privacy-and-rotation).
+
+| `--eldstad-reports` | What appears in the channel |
+| --- | --- |
+| `off` (default) | Approval requests and window controls only |
+| `program` | Start and outcome with a screened executable basename |
+| `arguments` | The same reports, plus the screened argument array at start |
+
+For example, after you choose **Root for 15 min**, a batch of `sudo id`
+and `sudo whoami` produces four informational messages. Each also includes
+the session and invocation IDs for matching the host ledger.
+
+```text
+Started · id · node1 · agent → root
+Exit 0 · id · node1 · agent → root
+Started · whoami · node1 · agent → root
+Exit 0 · whoami · node1 · agent → root
+```
+
+Only commands covered by a timed grant produce reports, including the
+first command. A failed launch produces only **Launch failed**. A process
+terminated by a signal reports its signal number. Reports never include
+command output or the request reason. **Approve once**, refusals and
+Discord sessions do not produce these messages.
+
+Delivery is best effort. The reviewer sends each report once, in order,
+before checking the next command. Slow delivery can delay the next check.
+A webhook error records `report-error` locally and does not change the
+command’s exit status. Missing reports do not prove a command did or did
+not run. The next command still requires a successful window check.
+
+On installations with this feature, the root-owned file
+`/usr/local/lib/agent-sudo/eldstad_reports` selects the mode for new
+SSH connections. Set it to `off` to stop reporting in new sessions.
 
 ## Try it without credentials
 
