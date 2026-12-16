@@ -11,7 +11,7 @@ import subprocess as sp
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 sys.path.insert(0, "/fixture")
 from decisions import iso
@@ -424,7 +424,16 @@ class DiscordSSH(DiscordRelay):
             async with asyncio.timeout(8):
                 while len(self.messages) < count:
                     await asyncio.sleep(.02)
-            self.message = self.messages[next(reversed(self.messages))]
+                self.message = self.messages[next(reversed(self.messages))]
+                # The fake Discord server records the POST before the relay
+                # has bound its response. Click only after the host has the ID.
+                expected = str(UUID(int=int(self.message["id"])))
+                while True:
+                    rows = (state/"audit.jsonl").read_text().splitlines(keepends=True)
+                    if any(row.endswith("\n") and json.loads(row)["message"] == expected
+                           for row in rows):
+                        break
+                    await asyncio.sleep(.02)
             self.assertIn(agent + " → root", self.message["content"])
             self.assertNotIn(secret, self.message["content"])
 
