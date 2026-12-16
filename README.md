@@ -117,19 +117,32 @@ launch attempt alone cannot establish that the command ran. See
 
 ### Live maintenance reports in Eldstad
 
-To follow a batch in the same private channel, add
-`--max-window-minutes 15 --eldstad-reports program` to the Eldstad install
-command. **First check that the entire incoming webhook path is redacted
+On an Eldstad server with live cards, add
+`--max-window-minutes 15 --eldstad-reports card-program` to the install
+command. The original request keeps its text and recorded choice. A timed
+approval adds **End window** and **End and flag** controls to that message.
+Each command gets one row, updated from running to its outcome. Closing
+the SSH batch shows **Window closed**. A manual stop or expiry has its own
+status. Ending the window blocks the next command and leaves running
+processes alone.
+
+Card modes require the live decision API (`/decisions/{id}/live` and
+`/decisions/{id}/events`). If the window cannot attach to the same message,
+the host refuses the timed grant before execution. There is no automatic
+fallback. On older servers select a separate-message mode explicitly.
+**Before using separate messages, redact the entire incoming webhook path
 in access logs and traces** because it contains the webhook secret.
 See [Privacy and rotation](SECURITY.md#privacy-and-rotation).
 
 | `--eldstad-reports` | What appears in the channel |
 | --- | --- |
 | `off` (default) | Approval requests and window controls only |
-| `program` | Start and outcome with a screened executable basename |
+| `card-program` | Live card with screened executable basenames and results |
+| `card-arguments` | Live card with screened commands and arguments, shell-quoted or JSON for long lines |
+| `program` | Separate start and outcome messages with a screened executable basename |
 | `arguments` | The same reports, plus the screened argument array at start |
 
-For example, after you choose **Root for 15 min**, a batch of `sudo id`
+In separate-message mode, after you choose **Root for 15 min**, a batch of `sudo id`
 and `sudo whoami` produces four informational messages. Each also includes
 the session and invocation IDs for matching the host ledger.
 
@@ -148,7 +161,7 @@ Discord sessions do not produce these messages.
 
 Delivery is best effort. The reviewer sends each report once, in order,
 before checking the next command. Slow delivery can delay the next check.
-A webhook error records `report-error` locally and does not change the
+A delivery error records `report-error` locally and does not change the
 command’s exit status. Missing reports do not prove a command did or did
 not run. The next command still requires a successful window check.
 

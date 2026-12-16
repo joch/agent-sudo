@@ -112,6 +112,10 @@ seen = []
 records = {}
 offers = []
 reports = []
+cards = {}
+card_events = []
+closed_cards = []
+unsupported = False
 reject_reports = False
 report_done = threading.Event()
 release = Path("/fixture/started")
@@ -142,22 +146,54 @@ class Fixture(BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == "Bearer " + secret
         prefix = f"/api/integrations/{hook}/decisions"
         if self.command == "POST":
-            assert self.path == prefix
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path.endswith("/events"):
+                child = self.path.split("/")[-2]
+                assert child in cards and child not in closed_cards
+                assert self.path == f"{prefix}/{child}/events"
+                assert set(body) == {"eventId", "stage", "text"}
+                assert str(UUID(body["eventId"])) == body["eventId"]
+                assert secret not in str(body)
+                card_events.append((child, body))
+                self.send_response(503 if reject_reports else 200)
+                self.end_headers()
+                self.wfile.write(b'{"ok":true}')
+                return
             key = body["requestId"]
-            assert key not in records and host in body["text"]
-            assert f"{agent} → root" in body["text"]
+            message = str(uuid4())
+            if self.path.endswith("/live"):
+                parent = self.path.split("/")[-2]
+                assert self.path == f"{prefix}/{parent}/live"
+                assert parent == seen[-1] and parent != key
+                assert records[parent]["choiceId"] == body["parentChoiceId"] == "quarter"
+                if unsupported:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                cards[key] = parent
+                message = records[parent]["messageId"]
+            else:
+                assert self.path == prefix
+            assert key not in records
+            if key not in cards:
+                assert host in body["text"] and f"{agent} → root" in body["text"]
             assert secret not in str(body) and body["actorId"] == approver
             if body["heading"] == "Sudo request":
                 offers.append([item["id"] for item in body["choices"]])
                 assert ("unrestricted root" in body["text"].lower()) == (len(offers[-1]) > 2)
             seen.append(key)
-            records[key] = dict(requestId=key, messageId=str(uuid4()), state="pending",
+            records[key] = dict(requestId=key, messageId=message, state="pending",
                                 actorId=None, choiceId=None, decidedAt=None, expiresAt=body["expiresAt"])
             self.server.actor = body["actorId"]
         else:
             key = self.path.removeprefix(prefix+"/")
+        if self.command == "DELETE" and key not in records:
+            self.send_response(404)
+            self.end_headers()
+            return
         result = records[key]
+        if self.command == "DELETE" and key in cards:
+            closed_cards.append(key)
         if self.command == "GET" and choice != "timeout":
             result.update(state="resolved", actorId=self.server.actor, choiceId=choice, decidedAt=iso(time.time()))
             if choice == "wrong":
@@ -314,6 +350,39 @@ out, _ = shell.communicate(b"sudo --reason reason-marker printf 'two words &lt;'
 assert shell.returncode == 0 and out == b"two words &lt;"
 assert '["/usr/bin/printf", "two words &amp;lt;"]' in reports[-2]
 assert "two words" not in reports[-1]
+reporting.write_text("card-arguments")
+unsupported = True
+choice = "quarter"
+batch(b"sudo whoami\n", 126)
+assert not cards and not card_events
+unsupported = False
+shell = start_window()
+choice = "timeout"
+out, _ = shell.communicate(b"sudo --reason reason-marker printf 'two words &lt;'\n", timeout=10)
+assert shell.returncode == 0 and out == b"two words &lt;"
+assert len(cards) == 1 and closed_cards == list(cards)
+assert all(key == closed_cards[0] for key, _ in card_events)
+assert [(e["stage"], e["text"]) for _, e in card_events] == [
+    ("start", "/usr/bin/id"), ("exit", "Exit 0"),
+    ("start", "/usr/bin/printf 'two words &lt;'"), ("exit", "Exit 0")]
+reporting.write_text("card-program")
+choice = "quarter"
+shell = start_window()
+choice = "stop"
+out, _ = shell.communicate(b"sudo whoami\n", timeout=10)
+assert shell.returncode == 126 and not out and len(card_events) == 6
+assert card_events[-2][1]["text"] == "id"
+choice = "quarter"
+reject_reports = True
+batch(b"sudo false\n", 1)
+reject_reports = False
+assert card_events[-1][1]["text"] == "Exit 1"
+batch(b"sudo fixture-unlaunchable\n", 126)
+assert card_events[-1][1]["stage"] == "launch-error"
+assert "Launch failed" in card_events[-1][1]["text"]
+assert len(card_events) == 9
+print("PASS live card binding, updates, close, stop, failure and unsupported server")
+reporting.write_text("arguments")
 policy.write_text("60")
 choice = "hour"
 report_done.clear()
@@ -332,12 +401,18 @@ events = [json.loads(row) for row in ledger.read_text().splitlines()]
 review = [json.loads(row) for row in log.splitlines()]
 assert secret not in ledger.read_text() and "Check identity" not in ledger.read_text()
 attempts = {e["invocation"]: e for e in events if e["event"] == "attempt"}
-assert len(attempts) == 16, [(e["program"],e["event"]) for e in events]
+card_attempts = {e["eventId"] for _, e in card_events}
+assert len(card_attempts) == 5 and card_attempts <= attempts.keys()
+for child, event in card_events:
+    attempt = attempts[event["eventId"]]
+    assert attempt["grant"] == cards[child]
+    assert attempt["message"] == records[child]["messageId"]
+assert len(attempts) == 21, [(e["program"],e["event"]) for e in events]
 assert all(marker not in text for text in reports for marker in
            ("reason-marker", "argument-marker", "output-marker", "audit-fixture", "uid=0"))
 expected_reports = []
 for invocation, attempt in attempts.items():
-    if attempt["source"] != "approve" and attempt["program"] != "true":
+    if invocation not in card_attempts and attempt["source"] != "approve" and attempt["program"] != "true":
         result = next(e for e in events if e["invocation"] == invocation
                       and e["event"] in ("launch-error", "exit"))
         stages = ["Launch failed"] if result["event"] == "launch-error" else [

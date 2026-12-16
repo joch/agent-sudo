@@ -46,10 +46,10 @@ class Settings(unittest.TestCase):
 
     def test_report_policy(self):
         from hosts.settings import report_mode
-        for mode in ("program", "arguments", "off"):
+        for mode in ("program", "arguments", "card-program", "card-arguments", "off"):
             self.assertEqual(report_mode("eldstad", mode), mode)
         self.assertEqual(report_mode("discord", "off"), "off")
-        for provider, mode in (("discord", "arguments"), ("discord", "program"),
+        for provider, mode in (("discord", "card-arguments"), ("discord", "arguments"), ("discord", "program"),
                                ("eldstad", "unknown"), ("eldstad", "")):
             with self.assertRaises(ValueError):
                 report_mode(provider, mode)
