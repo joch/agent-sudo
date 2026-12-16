@@ -23,11 +23,13 @@ STATE = Path("/var/lib/agent-sudo")
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BASE))
 from privacy import reject_sensitive, safe_label
+from settings import report_mode
 
 AGENT = (BASE/"agent_user").read_text()
 ACTOR = (BASE/"actor").read_text()
 PROVIDER = (BASE/"provider").read_text()
 ORIGIN = (BASE/"endpoint").read_text()
+REPORTS = report_mode(PROVIDER, (BASE/"eldstad_reports").read_text().strip())
 TTL = 120
 WINDOWS = {"quarter": 900, "hour": 3600}
 CHOICES = [("approve", "Approve once", "primary"), ("deny", "Deny", "danger"),
@@ -39,6 +41,20 @@ LIMITS = {"0": 2, "15": 3, "60": 4}
 LEDGER = Path("/var/log/agent-sudo")
 REPLY = struct.Struct("!32sd16s16s16sB")
 SOURCES = ("approve", "quarter", "hour", "window-use")
+
+
+# Only the root parent sends status frames. Values outside process return
+# codes distinguish successful exec and failure to launch.
+STATUS = struct.Struct("!16si")
+STARTED, LAUNCH_FAILED = 256, 257
+
+
+def notify(sock, invocation, status, fields):
+    try:
+        sock.sendall(STATUS.pack(invocation.bytes, status))
+    except OSError:
+        # A lost reviewer cannot authorize any more work. Preserve this result.
+        record(fields["host"], fields["session"], "report-error", invocation=str(invocation))
 
 
 def choices(batch):
@@ -139,8 +155,12 @@ def review(sock, host, session, batch):
     os.setgid(account.pw_gid)
     os.setuid(account.pw_uid)
     os.chdir(STATE)
-    from decisions import Decision, now
+    from decisions import Decision, eldstad_hook, now, report
     route = dict(endpoint=ORIGIN, provider=PROVIDER)
+    if REPORTS != "off":
+        # A credential replacement must never redirect a live session to another channel.
+        _, hook_id, _ = eldstad_hook(Path("webhook").read_text().strip(), ORIGIN)
+        route["hook_id"] = hook_id
     window = None
 
     def audit(event, decision):
@@ -150,6 +170,49 @@ def review(sock, host, session, batch):
         with open("audit.jsonl", "a") as log:
             print(entry, file=log, flush=True)
             os.fsync(log.fileno())
+
+    def report_timeout(*_):
+        raise TimeoutError()
+
+    def report_command():
+        # Consume only status frames for the operation we just authorized.
+        command = json.loads(packet)
+        program = safe_label(command["executable"])
+        for first in (True, False):
+            frame = sock.recv(STATUS.size + 1)
+            if not frame:
+                return False
+            key, status = STATUS.unpack(frame)
+            if key != invocation.bytes:
+                raise ValueError()
+            if first and status == STARTED:
+                stage, label = "start", "Started"
+            elif first and status == LAUNCH_FAILED:
+                stage, label = "launch-error", "Launch failed"
+            elif not first and -127 <= status <= 255:
+                stage = "exit"
+                label = f"Exit {status}" if status >= 0 else f"Signal {-status}"
+            else:
+                raise ValueError()
+            text = f"{label} · {program} · {host} · {AGENT} → root"
+            if status == STARTED and REPORTS == "arguments":
+                # Slack-compatible plain text still decodes HTML entities.
+                text += "\nargv " + json.dumps(command["argv"]).replace("&", "&amp;")
+            text += f"\nApproved window · session {session} · invocation {invocation}"
+            previous = signal.signal(signal.SIGALRM, report_timeout)
+            try:
+                signal.alarm(8)
+                try:
+                    report(ORIGIN, hook_id, text, f"{invocation}:{stage}")
+                finally:
+                    signal.alarm(0)
+            except Exception:
+                # Do not log exceptions that might contain the secret webhook path.
+                audit("report-error", window)
+            finally:
+                signal.signal(signal.SIGALRM, previous)
+            if status != STARTED:
+                return True
 
     grant = None
     while envelope := sock.recv(2048):
@@ -174,6 +237,9 @@ def review(sock, host, session, batch):
             offered = choices(batch)
             notice = ("Timed access grants unrestricted root in this SSH channel. "
                       "Later command arguments are logged locally.\n" if len(offered) > 2 else "")
+            if len(offered) > 2 and REPORTS != "off":
+                detail = "program and arguments" if REPORTS == "arguments" else "program"
+                notice += f"Eldstad will show each {detail} and exit status.\n"
             prompt = (f"**{host}** · {AGENT} → root (uid 0)\n{notice}"
                       f"{fence}\n{body}\n{fence}")
             approval = Decision(ACTOR, "Sudo request", prompt, offered, TTL, **route)
@@ -220,6 +286,8 @@ def review(sock, host, session, batch):
                                 UUID(approval.key).bytes, UUID(approval.message).bytes,
                                 UUID(grant).bytes, SOURCES.index(source)))
         signal.alarm(0)
+        if window and REPORTS != "off" and not report_command():
+            break
     if window:
         window.cancel()
         audit("closed", window)
@@ -311,17 +379,25 @@ def main():
                     or not time.clock_gettime(time.CLOCK_BOOTTIME) < deadline):
                 ledger("cancelled", **fields)
                 return 126
+            reporting = REPORTS != "off" and active_grant is not None
             record(**fields, event="start")
             try:
-                result = subprocess.run(argv, executable=path, env=ENV, stdin=subprocess.DEVNULL,
-                                        cwd="/", close_fds=True)
+                result = subprocess.Popen(argv, executable=path, env=ENV, stdin=subprocess.DEVNULL,
+                                          cwd="/", close_fds=True)
             except OSError as exc:
                 record(**fields, event="launch-error", errno=exc.errno)
                 ledger("launch-error", **fields, errno=exc.errno)
+                if reporting:
+                    notify(parent, invocation, LAUNCH_FAILED, fields)
                 return 126
+            if reporting:
+                notify(parent, invocation, STARTED, fields)
+            result.wait()
             completed += 1
             record(**fields, event="exit", code=result.returncode)
             ledger("exit", **fields, code=result.returncode)
+            if reporting:
+                notify(parent, invocation, result.returncode, fields)
             if not batch or result.returncode:
                 return result.returncode if result.returncode >= 0 else 128-result.returncode
     finally:

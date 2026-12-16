@@ -31,6 +31,12 @@ def validate(host, admin, endpoint, actor, *, agent_user="agent", provider="elds
                 agent_user=agent_user, provider=provider)
 
 
+def report_mode(provider, mode):
+    if mode == "off" or (provider == "eldstad" and mode in ("program", "arguments")):
+        return mode
+    raise ValueError("Invalid Eldstad reporting mode or provider")
+
+
 def window_limit(minutes):
     if type(minutes) is not int or minutes not in (0, 15, 60):
         raise ValueError("Expected 0, 15 or 60 minutes")

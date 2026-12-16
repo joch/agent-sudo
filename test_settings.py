@@ -44,6 +44,16 @@ class Settings(unittest.TestCase):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     validate(**{**self.config, field: value})
 
+    def test_report_policy(self):
+        from hosts.settings import report_mode
+        for mode in ("program", "arguments", "off"):
+            self.assertEqual(report_mode("eldstad", mode), mode)
+        self.assertEqual(report_mode("discord", "off"), "off")
+        for provider, mode in (("discord", "arguments"), ("discord", "program"),
+                               ("eldstad", "unknown"), ("eldstad", "")):
+            with self.assertRaises(ValueError):
+                report_mode(provider, mode)
+
     def test_window_policy(self):
         from hosts.settings import window_limit
         for minutes in (0, 15, 60):

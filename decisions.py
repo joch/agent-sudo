@@ -18,15 +18,37 @@ def iso(timestamp):
         timespec="milliseconds").replace("+00:00", "Z")
 
 
-def call(method, payload, endpoint, provider="eldstad"):
+def eldstad_hook(credential, endpoint, expected=None):
+    url = urlsplit(credential)
+    match = re.fullmatch(r"/api/hooks/incoming/([0-9a-f-]{36})/([A-Za-z0-9_-]{43})", url.path)
+    if not match or url.scheme != "https" or url.netloc != endpoint or url.query or url.fragment:
+        raise ValueError()
+    hook = UUID(match[1])
+    if expected is not None and hook != expected:
+        raise ValueError()
+    return url, hook, match[2]
+
+
+def report(endpoint, hook_id, text, key):
+    """Informational incoming webhook only. Never follow redirects or log the URL."""
+    url, _, _ = eldstad_hook(Path("webhook").read_text().strip(), endpoint, hook_id)
+    client = http.client.HTTPSConnection(url.hostname, url.port, timeout=3)
+    try:
+        body = json.dumps({"text": text, "mrkdwn": False})
+        client.request("POST", url.path, body, {"Content-Type": "application/json",
+                                                "Idempotency-Key": key})
+        response = client.getresponse()
+        if response.status != 200 or response.read(3) != b"ok":
+            raise ValueError()
+    finally:
+        client.close()
+
+
+def call(method, payload, endpoint, provider="eldstad", hook_id=None):
     credential = Path("webhook").read_text().strip()
     if provider == "eldstad":
-        url = urlsplit(credential)
-        match = re.fullmatch(r"/api/hooks/incoming/([^/]+)/([A-Za-z0-9_-]{43})", url.path)
-        if not match or url.scheme != "https" or url.netloc != endpoint or url.query or url.fragment:
-            raise ValueError()
-        path = f"/api/integrations/{UUID(match[1])}/decisions"
-        token = match[2]
+        url, hook, token = eldstad_hook(credential, endpoint, hook_id)
+        path = f"/api/integrations/{hook}/decisions"
     elif provider == "discord" and re.fullmatch(r"[A-Za-z0-9_-]{43}", credential):
         url = urlsplit("https://" + endpoint)
         path, token = "/v1/decisions", credential
@@ -51,7 +73,8 @@ def call(method, payload, endpoint, provider="eldstad"):
 
 
 class Decision:
-    def __init__(self, actor, heading, text, buttons, ttl, *, endpoint, until=None, provider="eldstad"):
+    def __init__(self, actor, heading, text, buttons, ttl, *, endpoint, until=None, provider="eldstad", hook_id=None):
+        self.hook_id = hook_id
         self.provider = provider
         self.endpoint = endpoint
         if not actor or len(text) > 2000 or ttl <= 0:
@@ -72,7 +95,7 @@ class Decision:
     def read(self, method="GET"):
         if not self.active():
             raise TimeoutError()
-        result = call(method, self.payload, self.endpoint, self.provider)
+        result = call(method, self.payload, self.endpoint, self.provider, self.hook_id)
         if not self.active():
             raise TimeoutError()
         if (result["requestId"] != self.key or
@@ -98,6 +121,6 @@ class Decision:
 
     def cancel(self):
         try:
-            call("DELETE", self.payload, self.endpoint, self.provider)
+            call("DELETE", self.payload, self.endpoint, self.provider, self.hook_id)
         except Exception:
             pass  # The local request is already unusable.

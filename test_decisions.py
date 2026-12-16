@@ -48,3 +48,47 @@ class DecisionContract(unittest.TestCase):
         self.boot.return_value += 120
         with self.assertRaises(TimeoutError):
             self.req.read()
+
+
+class WindowReports(unittest.TestCase):
+    def setUp(self):
+        self.secret = 'x' * 43
+        self.hook = uuid4()
+        self.path = f'/api/hooks/incoming/{self.hook}/{self.secret}'
+        self.file = self.enterContext(patch.object(decisions.Path, 'read_text',
+            return_value='https://chat.example.org' + self.path))
+        self.https = self.enterContext(patch.object(decisions.http.client, 'HTTPSConnection'))
+        self.client = self.https.return_value
+        self.response = self.client.getresponse.return_value
+        self.response.status = 200
+        self.response.read.return_value = b'ok'
+
+    def test_delivery(self):
+        key = str(uuid4()) + '-start'
+        decisions.report('chat.example.org', self.hook, 'Started', key)
+        self.https.assert_called_once_with('chat.example.org', None, timeout=3)
+        method, path, body, headers = self.client.request.call_args.args
+        self.assertEqual((method, path), ('POST', self.path))
+        self.assertEqual(decisions.json.loads(body), {'text': 'Started', 'mrkdwn': False})
+        self.assertEqual(headers['Idempotency-Key'], key)
+        self.assertNotIn(self.secret, body + str(headers))
+        self.client.close.assert_called_once()
+
+    def test_changed_channel_is_never_contacted(self):
+        other = uuid4()
+        with self.assertRaises(ValueError):
+            decisions.report('chat.example.org', other, 'Started', 'key')
+        with self.assertRaises(ValueError):
+            decisions.call('POST', {}, 'chat.example.org', hook_id=other)
+        self.https.assert_not_called()
+
+    def test_refuse_origin_mismatch_and_redirects(self):
+        with self.assertRaises(ValueError):
+            decisions.report('other.example.org', self.hook, 'Started', 'key')
+        self.https.assert_not_called()
+        for status, body in [(302, b'ok'), (429, b'busy'), (200, b'<html>')]:
+            self.response.status = status
+            self.response.read.return_value = body
+            with self.assertRaises(ValueError):
+                decisions.report('chat.example.org', self.hook, 'Started', 'key')
+        self.assertEqual(self.client.request.call_count, 3)
